@@ -1,0 +1,9 @@
+# HTTPS de SpotIt en la EC2. Caddy pide y renueva solo el certificado de Let's Encrypt para
+# {$DOMINIO} (p. ej. spotit-xxx.duckdns.org) y redirige http → https.
+# Requisitos: DOMINIO apunta a la IP pública y el grupo de seguridad abre 80 y 443.
+{$DOMINIO} {
+	encode zstd gzip
+	# nginx (alias "web") sirve la PWA y hace proxy de /api. Caddy manda X-Forwarded-Proto: https,
+	# que Django respeta con SECURE_PROXY_SSL_HEADER.
+	reverse_proxy web:8080
+}
