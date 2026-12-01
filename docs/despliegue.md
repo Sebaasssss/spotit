@@ -244,7 +244,7 @@ sudo -u jenkins docker compose -f docker-compose.yml exec -T db \
 
 ## 10. Revertir a una versión anterior
 
-- **Lo normal (gestión de cambios):** revertir el cambio en `develop` con un PR (`git revert`) y promoverlo `develop → test → main → prod`.
+- **Lo normal (gestión de cambios):** revertir el cambio en `develop` con un PR (`git revert`) y promoverlo `develop → test → prod`.
 - **Urgente:** desplegar un commit anterior de `prod` directamente en el servidor:
   ```sh
   sudo -u jenkins bash /opt/spotit/infra/ec2/desplegar.sh <commit>
@@ -253,7 +253,11 @@ sudo -u jenkins docker compose -f docker-compose.yml exec -T db \
 
 ## 11. Flujo de ramas
 
-`feat/…` → PR a `develop` → `test` → `main` → `prod`. Solo el responsable del proyecto promueve entre ramas; nunca se fusiona ni se hace push directo a `test`, `main` ni `prod`. Jenkins valida cada push; solo `prod` despliega.
+`main` (subida inicial; ya no se toca) → `develop` →PR→ `test` →PR→ `prod`.
+
+- Las ramas de trabajo (`feat/…`, `fix/…`, `docs/…`) salen de `develop` y vuelven a `develop` con PR.
+- La promoción `develop → test → prod` se hace siempre con PR y solo la hace el responsable del proyecto. Nunca se fusiona ni se hace push directo a `main`, `test` ni `prod`.
+- `main` contiene la base inicial (Fases 1 a 5), fusionada antes de adoptar este flujo. Desde la Fase 6 no recibe merges y no se reescribe.
 
 ## 12. Lista de verificación
 

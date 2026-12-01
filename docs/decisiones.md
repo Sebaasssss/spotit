@@ -218,6 +218,15 @@ Con esto se resuelven los pendientes "Ocultar o eliminar reportes desde el admin
 
 **AWS Academy:** la IP pública cambia al reiniciar el laboratorio. Con IP elástica basta configurar DuckDNS una vez; si no se permite, hay que actualizar DuckDNS, la *Jenkins URL* y el webhook tras cada reinicio (pasos en `docs/despliegue.md`). Instancia recomendada `t3.small`; con `t2.micro` el script añade swap y hay que evitar builds en paralelo.
 
+## 2026-12-01 — Flujo de ramas según la rúbrica
+
+**Decisión:** el flujo es `main` (subida inicial; ya no se toca) → `develop` →PR→ `test` →PR→ `prod`, como pide la rúbrica del proyecto integrador. El que se usaba hasta ahora (`develop → test → main → prod`) era un error.
+
+**`main` no se reescribe.** Contiene la base inicial (Fases 1 a 5), que se fusionó con el flujo anterior antes de adoptar este. Reescribirla exigiría un `push --force` sobre una rama compartida y borraría historial real. Desde la Fase 6 `main` no recibe merges.
+
+**Entornos:** `test` se despliega en el entorno de pruebas y `prod` en producción; `develop` solo corre integración continua.
+
+
 ## Pendientes
 
 - **Difuminar caras y placas automáticamente:** la moderación ya es posible a mano (ocultar desde el panel); falta detectar o difuminar caras y placas antes de mostrar las fotos.
