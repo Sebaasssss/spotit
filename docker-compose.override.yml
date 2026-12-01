@@ -27,6 +27,8 @@ services:
       AUTH_COOKIE_SECURE: "False"
       # Django entrega las fotos para que también funcionen con `npm run dev` (puerto 8000).
       MEDIA_X_ACCEL: "False"
+      # En local no hay nginx en el host: solo el del contenedor está delante de Django.
+      NUM_PROXIES: "1"
     volumes:
       - ./backend:/app
     # Accesible solo desde esta máquina; lo usa el proxy de `npm run dev`.
