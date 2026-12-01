@@ -29,3 +29,6 @@ Thumbs.db
 .playwright-mcp/
 test-results/
 playwright-report/
+
+# Prueba local del proxy (certificado autofirmado y bloque generado)
+infra/proxy/prueba-local/.generado/
