@@ -1,12 +1,22 @@
 #!/usr/bin/env bash
-# Configura una EC2 con Ubuntu para SpotIt, con los mismos pasos y comandos vistos en clase:
+# Configura una EC2 con Ubuntu para los proyectos del equipo, con los pasos vistos en clase:
 #   1. Git            2. Docker (repo oficial)      3. usuarios en el grupo docker
 #   4. Jenkins LTS con apt y systemd (puerto 8080)
+# y lo que necesita una instancia compartida de 2 GB:
+#   5. swap, logs y caché de Docker acotados
+#   6. nginx + certbot en el host: el proxy inverso con HTTPS para todos los proyectos
 #
 # Sirve de dos formas (es idempotente: se puede correr varias veces sin romper nada):
 #   - Como "user data" al crear la instancia (corre como root; la salida queda en
 #     /var/log/cloud-init-output.log).
 #   - Por SSH/PuTTY:   sudo bash infra/ec2/configurar-ec2.sh
+#
+# Variables opcionales:
+#   SWAP_GB=4                     tamaño del swap
+#   JENKINS_HEAP=512m             memoria máxima de Jenkins (Java -Xmx)
+#   SITIOS="dom:puerto[:tamaño[:ws]] …" y CERTBOT_EMAIL=…
+#                                 publica esos sitios con infra/proxy/agregar-sitio.sh (solo si
+#                                 el script corre desde el repo y el DNS ya apunta aquí)
 #
 # No contiene secretos. Al final imprime versiones, IP pública y la contraseña inicial de Jenkins.
 set -euo pipefail
@@ -20,7 +30,10 @@ export DEBIAN_FRONTEND=noninteractive
 # El usuario de la AMI de Ubuntu. Por SSH con sudo se toma SUDO_USER.
 USUARIO="${SUDO_USER:-ubuntu}"
 [ "$USUARIO" = root ] && USUARIO=ubuntu
-DIR_APP=/opt/spotit
+SWAP_GB="${SWAP_GB:-4}"
+JENKINS_HEAP="${JENKINS_HEAP:-512m}"
+JENKINS_HOME=/var/lib/jenkins
+DIR_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 
 paso() { printf '\n========== %s ==========\n' "$*"; }
 
@@ -66,47 +79,108 @@ if [ ! -f /etc/apt/sources.list.d/jenkins.list ]; then
 fi
 sudo apt update
 sudo apt install -y jenkins
-# Añadido a la clase: Jenkins ejecuta el pipeline (docker build, compose y el despliegue),
-# así que también va en el grupo docker. Se reinicia para que tome el grupo nuevo.
+# Añadido a la clase: Jenkins ejecuta el pipeline (docker build y docker compose), así que
+# también va en el grupo docker. RIESGO: estar en ese grupo equivale a ser root en el host
+# (puede montar / en un contenedor). Mitigaciones en docs/despliegue.md §5: solo ramas del
+# repo propio, nunca PR de forks, admin con contraseña fuerte y Jenkins actualizado.
 sudo usermod -aG docker jenkins
+
+# Memoria: Jenkins comparte 2 GB con los proyectos. Se fija el máximo de Java y un solo
+# ejecutor, para que nunca compilen dos ramas (ni dos proyectos) a la vez.
+sudo install -d /etc/systemd/system/jenkins.service.d
+printf '[Service]\nEnvironment="JAVA_OPTS=-Djava.awt.headless=true -Xmx%s"\n' "$JENKINS_HEAP" |
+	sudo tee /etc/systemd/system/jenkins.service.d/memoria.conf >/dev/null
+sudo install -d -o jenkins -g jenkins "$JENKINS_HOME/init.groovy.d"
+sudo tee "$JENKINS_HOME/init.groovy.d/un-ejecutor.groovy" >/dev/null <<'EOF'
+// Lo instala infra/ec2/configurar-ec2.sh: un solo build a la vez en esta instancia de 2 GB.
+import jenkins.model.Jenkins
+Jenkins.get().setNumExecutors(1)
+Jenkins.get().save()
+EOF
+sudo chown jenkins:jenkins "$JENKINS_HOME/init.groovy.d/un-ejecutor.groovy"
+sudo systemctl daemon-reload
 sudo systemctl enable jenkins
+# Se reinicia para que tome el grupo docker y la memoria.
 sudo systemctl restart jenkins
 
 # ---------------------------------------------------------------------------
-paso "5. Extras para SpotIt (no estaban en la clase; ver docs/despliegue.md)"
+paso "5. Swap, logs y caché de Docker"
 
-# Swap de 2 GB: Jenkins + Docker + builds de Node se quedan sin memoria en instancias de
-# 1–2 GB (t2.micro, t3.small) y el proceso muere sin aviso.
+# Swap: con Jenkins, dos entornos de SpotIt y otro proyecto, los builds de Node se quedan
+# sin memoria en 2 GB y el proceso muere sin aviso. Necesita disco: crea la instancia con 30 GB.
 if ! swapon --show | grep -q '^/swapfile'; then
-	sudo fallocate -l 2G /swapfile
+	sudo fallocate -l "${SWAP_GB}G" /swapfile
 	sudo chmod 600 /swapfile
 	sudo mkswap /swapfile
 	sudo swapon /swapfile
 	grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
 fi
+# Usar el swap solo cuando haga falta (por defecto 60).
+echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/99-swappiness.conf >/dev/null
+sudo sysctl -q -p /etc/sysctl.d/99-swappiness.conf
 
-# Carpeta del despliegue: la usa infra/ec2/desplegar.sh, que corre como el usuario jenkins.
-# Dueño jenkins; el .env (600) también será de jenkins, que es quien ejecuta el compose.
-sudo install -d -m 750 -o jenkins -g jenkins "$DIR_APP"
-# El usuario de la AMI puede entrar a mirar (grupo jenkins) sin ser dueño.
-sudo usermod -aG jenkins "$USUARIO"
+# Logs de los contenedores rotados y caché de build con tope, para no llenar el disco.
+if [ ! -f /etc/docker/daemon.json ]; then
+	sudo tee /etc/docker/daemon.json >/dev/null <<'EOF'
+{
+  "log-driver": "json-file",
+  "log-opts": { "max-size": "10m", "max-file": "3" },
+  "builder": { "gc": { "enabled": true, "defaultKeepStorage": "3GB" } }
+}
+EOF
+	sudo systemctl restart docker
+else
+	echo "/etc/docker/daemon.json ya existe; no se modifica."
+fi
 
-# Deploy key de solo lectura para clonar el repo privado como jenkins. La llave privada se
-# queda en el servidor; la pública se imprime al final para pegarla en GitHub
-# (Settings → Deploy keys, sin permiso de escritura).
-JENKINS_HOME=/var/lib/jenkins
-LLAVE="$JENKINS_HOME/.ssh/spotit_deploy"
-if [ ! -f "$LLAVE" ]; then
-	sudo -u jenkins mkdir -p "$JENKINS_HOME/.ssh"
-	sudo -u jenkins chmod 700 "$JENKINS_HOME/.ssh"
-	sudo -u jenkins ssh-keygen -t ed25519 -N '' -C "spotit-deploy@$(hostname)" -f "$LLAVE" >/dev/null
+# ---------------------------------------------------------------------------
+paso "6. nginx + certbot (proxy inverso con HTTPS para todos los proyectos)"
+sudo apt install -y nginx certbot python3-certbot-nginx
+
+# Ajustes comunes a todos los sitios. El map lo usan los sitios con WebSockets.
+sudo tee /etc/nginx/conf.d/spotit-proxy.conf >/dev/null <<'EOF'
+# Lo instala infra/ec2/configurar-ec2.sh. Común a todos los sitios del proxy.
+server_tokens off;
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+EOF
+
+# Peticiones por IP o con un dominio que no está configurado: se cierran sin respuesta, en
+# lugar de mostrar la página de bienvenida de nginx o el primer proyecto.
+sudo rm -f /etc/nginx/sites-enabled/default
+sudo tee /etc/nginx/sites-available/00-por-defecto.conf >/dev/null <<'EOF'
+# Lo instala infra/ec2/configurar-ec2.sh.
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name _;
+    return 444;
+}
+EOF
+sudo ln -sf /etc/nginx/sites-available/00-por-defecto.conf /etc/nginx/sites-enabled/00-por-defecto.conf
+sudo nginx -t
+sudo systemctl enable --now nginx
+sudo systemctl reload nginx
+# El paquete de certbot trae un timer de systemd que renueva los certificados dos veces al día
+# y recarga nginx. Se deja activo explícitamente.
+sudo systemctl enable --now certbot.timer
+
+if [ -n "${SITIOS:-}" ]; then
+	AGREGAR="$DIR_SCRIPT/../proxy/agregar-sitio.sh"
+	if [ -f "$AGREGAR" ]; then
+		for sitio in $SITIOS; do
+			IFS=: read -r dom puerto tamano ws <<<"$sitio"
+			bash "$AGREGAR" "$dom" "$puerto" "${tamano:-12m}" ${ws:+"$ws"} ||
+				echo "No se pudo publicar $dom; revisa el DNS y vuelve a correr agregar-sitio.sh."
+		done
+	else
+		echo "SITIOS definido, pero no está infra/proxy/agregar-sitio.sh junto a este script"
+		echo "(¿corrió como user data?). Clona el repo y usa agregar-sitio.sh para cada sitio."
+	fi
 fi
-if ! sudo -u jenkins grep -q 'spotit_deploy' "$JENKINS_HOME/.ssh/config" 2>/dev/null; then
-	printf 'Host github.com\n  IdentityFile %s\n  IdentitiesOnly yes\n' "$LLAVE" |
-		sudo -u jenkins tee -a "$JENKINS_HOME/.ssh/config" >/dev/null
-	sudo -u jenkins chmod 600 "$JENKINS_HOME/.ssh/config"
-fi
-sudo -u jenkins sh -c "ssh-keyscan -t ed25519 github.com >> '$JENKINS_HOME/.ssh/known_hosts' 2>/dev/null"
 
 # ---------------------------------------------------------------------------
 paso "Resumen"
@@ -122,7 +196,11 @@ echo "docker:         $(docker --version)"
 echo "docker compose: $(docker compose version)"
 echo "java:           $(java -version 2>&1 | head -n 1)"
 echo "jenkins:        $(jenkins --version 2>/dev/null || dpkg-query -W -f='${Version}' jenkins)"
+echo "nginx:          $(nginx -v 2>&1)"
+echo "certbot:        $(certbot --version 2>&1)"
+echo "renovación:     $(systemctl is-active certbot.timer) (certbot.timer)"
 echo "swap:           $(swapon --show --noheadings | awk '{print $1, $3}')"
+echo "disco /:        $(df -h / | awk 'NR==2 {print $4 " libres de " $2}')"
 echo
 echo "IP pública:     $IP"
 echo "Jenkins:        http://$IP:8080"
@@ -136,7 +214,8 @@ else
 	echo "Contraseña inicial: aún no existe; luego: sudo cat $JENKINS_HOME/secrets/initialAdminPassword"
 fi
 echo
-echo "Deploy key (pégala en GitHub → Settings → Deploy keys, solo lectura):"
-sudo cat "$LLAVE.pub"
-echo
-echo "Siguiente: cierra la sesión SSH y vuelve a entrar para que $USUARIO use docker sin sudo."
+echo "Siguiente:"
+echo "  1. Cierra la sesión SSH y vuelve a entrar para que $USUARIO use docker sin sudo."
+echo "  2. Apunta los subdominios de DuckDNS a $IP y publica cada uno:"
+echo "     sudo CERTBOT_EMAIL=tu@correo bash infra/proxy/agregar-sitio.sh <dominio> <puerto>"
+echo "  3. Configura Jenkins (docs/despliegue.md §5)."
