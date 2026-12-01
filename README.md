@@ -2,6 +2,9 @@
 
 PWA para reportar incidencias en un campus o colonia (baches, luminarias, fugas…). Ver [CLAUDE.md](CLAUDE.md) para el alcance y [docs/decisiones.md](docs/decisiones.md) para las decisiones técnicas.
 
+- **Despliegue en AWS (EC2 + Docker + Jenkins):** [docs/despliegue.md](docs/despliegue.md)
+- **Gestión del proceso (Scrum, ITIL/ISO 20000, ISO 27001/NIST, PCI DSS):** [docs/gestion-del-proceso.md](docs/gestion-del-proceso.md)
+
 ## Requisitos
 
 - Docker Desktop (o Docker Engine + Compose v2)
@@ -21,6 +24,11 @@ La app queda en <http://localhost:8080> (o el puerto de `HTTP_PORT`). nginx sirv
 | `frontend` | nginx con el build de Vite + proxy `/api` | `HTTP_PORT` (8080)   |
 | `backend`  | Django REST (gunicorn; `runserver` en dev) | `127.0.0.1:8000`     |
 | `db`       | PostgreSQL 16 con volumen `pgdata`        | `127.0.0.1:5433`     |
+| `push-worker` | Envía los avisos push encolados         | —                    |
+
+Redes: `spotit-publica` (frontend `web` ↔ backend `api`, push-worker) y `spotit-datos`, interna (backend y push-worker ↔ db `basedatos`). En desarrollo la base se une además a `spotit-dev` para publicar el 5433. En producción el frontend se publica en `127.0.0.1:8081` y la app sale por 80/443 con Caddy (`--profile https`); ver [docs/despliegue.md](docs/despliegue.md).
+
+Sin Compose, con los comandos vistos en clase: `infra/docker-manual.sh subir | estado | bajar | limpiar` (en Git Bash, con `MSYS_NO_PATHCONV=1`).
 
 Los puertos de `backend` y `db` solo existen en `docker-compose.override.yml`, que Compose aplica automáticamente en local. Para levantar únicamente la configuración base: `docker compose -f docker-compose.yml up -d --build`.
 
@@ -45,6 +53,8 @@ CAPTURAS=1 npm run test:e2e                            # además guarda capturas
 ```
 
 La suite crea un ciudadano de prueba por tamaño de pantalla, simula la geolocalización (campus de la UTEZ) y el permiso negado, y pasa axe por cada pantalla.
+
+Playwright se ejecuta **solo en local**: el pipeline de Jenkins (`Jenkinsfile`) corre linters, pruebas del backend, vitest y el build de imágenes, pero no las pruebas e2e.
 
 ### Mapa
 

@@ -1,6 +1,11 @@
 # Servicios base de SpotIt: iguales en local y en AWS (EC2).
 # Lo exclusivo de desarrollo va en docker-compose.override.yml.
 # Toda la configuración llega desde .env (copiar .env.example).
+#
+# Redes (ver docs/despliegue.md):
+#   spotit-publica  frontend (web) ↔ backend (api); push-worker y caddy. Tiene salida a internet.
+#   spotit-datos    backend, push-worker ↔ db (basedatos). internal: sin salida ni puertos al host.
+# Los alias (web, api, basedatos) son los mismos que usa infra/docker-manual.sh.
 name: spotit
 
 services:
@@ -13,6 +18,9 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:?Define POSTGRES_DB en .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
+    networks:
+      spotit-datos:
+        aliases: [basedatos]
     # Dar tiempo a Postgres para cerrar limpio; si se le mata, el siguiente arranque
     # hace recuperación y puede tardar más de un minuto.
     stop_grace_period: 30s
@@ -34,6 +42,12 @@ services:
       MEDIA_X_ACCEL: "True"
     volumes:
       - media:/app/media
+    # En las dos redes: recibe a nginx por "api" y llega a la base por "basedatos".
+    networks:
+      spotit-publica:
+        aliases: [api]
+      spotit-datos:
+        aliases: [api]
     depends_on:
       db:
         condition: service_healthy
@@ -52,6 +66,11 @@ services:
     env_file: .env
     entrypoint: ["python", "manage.py"]
     command: ["enviar_push", "--loop"]
+    # spotit-datos para la base; spotit-publica porque necesita salida a internet para
+    # llegar a los servicios de push (una red internal no la tiene).
+    networks:
+      - spotit-datos
+      - spotit-publica
     depends_on:
       backend:
         condition: service_healthy
@@ -67,18 +86,53 @@ services:
     volumes:
       # Solo lectura: nginx sirve las fotos, nunca las escribe.
       - media:/srv/media:ro
+    networks:
+      spotit-publica:
+        aliases: [web]
     depends_on:
       backend:
         condition: service_healthy
-    # Único servicio expuesto al exterior.
+    # En local: 0.0.0.0:8080. En la EC2 (Jenkins ocupa el 8080 del host): HTTP_BIND=127.0.0.1
+    # y HTTP_PORT=8081; la app sale por 80/443 a través de caddy.
     ports:
-      - "${HTTP_PORT:-8080}:8080"
+      - "${HTTP_BIND:-0.0.0.0}:${HTTP_PORT:-8080}:8080"
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
       interval: 30s
       timeout: 5s
       retries: 3
 
+  # HTTPS para producción: certificado de Let's Encrypt automático para DOMINIO.
+  # Solo arranca con `--profile https` (en local no se usa).
+  caddy:
+    image: caddy:2-alpine
+    profiles: [https]
+    restart: unless-stopped
+    environment:
+      DOMINIO: ${DOMINIO:-}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - spotit-publica
+    depends_on:
+      frontend:
+        condition: service_healthy
+
+# Sin `name:` fijo: Compose les antepone el proyecto (spotit_spotit-publica…). Así el
+# compose de CI (-p spotit-ci-N) tiene sus propias redes y su "basedatos" nunca se mezcla
+# con el de producción.
+networks:
+  spotit-publica:
+  spotit-datos:
+    internal: true
+
 volumes:
   pgdata:
   media:
+  caddy_data:
+  caddy_config:
