@@ -67,9 +67,11 @@ CLAUDE.md
 - El código y los identificadores se quedan como ya están (mezcla actual de español e inglés); no renombrar por idioma
 
 ## Flujo de ramas
-- Ramas permanentes: `develop` (integración), `test` (pruebas), `main` (versión estable) y `prod` (lo desplegado)
+- Flujo: `main` (subida inicial; ya no se toca) → `develop` →PR→ `test` →PR→ `prod`
+- Ramas permanentes: `main` (base inicial), `develop` (integración), `test` (entorno de pruebas, se despliega en `spotit-test`) y `prod` (producción, se despliega en `spotit-prod`)
+- `main` contiene la base inicial (Fases 1 a 5), fusionada antes de adoptar este flujo. Desde la Fase 6 no se toca ni recibe merges, y no se reescribe
 - Las ramas de trabajo (`feat/…`, `fix/…`, `docs/…`) salen de `develop` actualizado y vuelven a `develop` con pull request
-- La promoción es `develop → test → main → prod` y **solo la hace el usuario**; nunca se fusiona ni se hace push directo a `test`, `main` ni `prod`
+- La promoción es `develop → test → prod`, siempre con pull request, y **solo la hace el usuario**; nunca se fusiona ni se hace push directo a `main`, `test` ni `prod`
 - Para empezar una rama: `git switch develop`, `git pull --ff-only origin develop`, `git switch -c <rama>`
 - Se conservan las ramas de fases anteriores (no se borran)
 - El usuario hace los commits y los push; Claude propone los comandos exactos

@@ -1,0 +1,28 @@
+# Solo para probar en local el proxy del host (lo usa infra/proxy/prueba-local/probar.sh).
+# Se combina con el compose base, sin el override de desarrollo:
+#   docker compose -f docker-compose.yml -f infra/proxy/prueba-local/compose.prueba.yml …
+# Las rutas relativas son desde la raíz del repo (el directorio del primer archivo).
+services:
+  backend:
+    environment:
+      # Lo mismo que en la EC2, con https://localhost:8443 en lugar del dominio.
+      ALLOWED_HOSTS: localhost
+      CSRF_TRUSTED_ORIGINS: https://localhost:8443
+      AUTH_COOKIE_SECURE: "True"
+      NUM_PROXIES: "2"
+
+  # Hace el papel del nginx del host con el bloque que genera agregar-sitio.sh. Como aquí es un
+  # contenedor, reenvía a web:8080 por la red en vez de a 127.0.0.1:<puerto>; las cabeceras y la
+  # cadena de proxies son las mismas.
+  proxy:
+    image: nginx:stable-alpine
+    ports:
+      - "127.0.0.1:8443:443"
+    volumes:
+      - ./infra/proxy/prueba-local/.generado/sitio.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./infra/proxy/prueba-local/.generado/certs:/etc/nginx/certs:ro
+    networks:
+      - spotit-publica
+    depends_on:
+      frontend:
+        condition: service_healthy

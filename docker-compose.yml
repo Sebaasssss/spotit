@@ -2,16 +2,31 @@
 # Lo exclusivo de desarrollo va en docker-compose.override.yml.
 # Toda la configuración llega desde .env (copiar .env.example).
 #
-# Redes (ver docs/despliegue.md):
-#   spotit-publica  frontend (web) ↔ backend (api); push-worker y caddy. Tiene salida a internet.
+# En la EC2 hay un proyecto por entorno (`docker compose -p spotit-test` y `-p spotit-prod`),
+# cada uno con su .env. Solo el frontend publica un puerto, y solo en 127.0.0.1: el nginx del
+# host (infra/proxy/) pone el HTTPS delante de todos los proyectos. Ver docs/despliegue.md.
+#
+# Redes:
+#   spotit-publica  frontend (web) ↔ backend (api); push-worker. Tiene salida a internet.
 #   spotit-datos    backend, push-worker ↔ db (basedatos). internal: sin salida ni puertos al host.
 # Los alias (web, api, basedatos) son los mismos que usa infra/docker-manual.sh.
+#
+# Memoria: cada servicio tiene un tope (mem_limit) que se ajusta por entorno en el .env. Los
+# valores por defecto son holgados para desarrollo; los de la EC2 están en docs/despliegue.md.
 name: spotit
 
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    # Por defecto, los valores de fábrica de Postgres. En la EC2 se bajan para que quepan
+    # dos entornos y otro proyecto en 2 GB (DB_SHARED_BUFFERS y DB_MAX_CONNECTIONS).
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${DB_SHARED_BUFFERS:-128MB}
+      - -c
+      - max_connections=${DB_MAX_CONNECTIONS:-100}
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?Define POSTGRES_USER en .env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
@@ -21,6 +36,7 @@ services:
     networks:
       spotit-datos:
         aliases: [basedatos]
+    mem_limit: ${DB_MEM:-512m}
     # Dar tiempo a Postgres para cerrar limpio; si se le mata, el siguiente arranque
     # hace recuperación y puede tardar más de un minuto.
     stop_grace_period: 30s
@@ -51,6 +67,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # gunicorn usa ~70 MB por worker (WEB_CONCURRENCY) más el proceso maestro.
+    mem_limit: ${BACKEND_MEM:-768m}
     healthcheck:
       test: ["CMD", "python", "healthcheck.py"]
       interval: 10s
@@ -74,6 +92,7 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+    mem_limit: ${WORKER_MEM:-256m}
     stop_grace_period: 15s
 
   frontend:
@@ -92,8 +111,9 @@ services:
     depends_on:
       backend:
         condition: service_healthy
-    # En local: 0.0.0.0:8080. En la EC2 (Jenkins ocupa el 8080 del host): HTTP_BIND=127.0.0.1
-    # y HTTP_PORT=8081; la app sale por 80/443 a través de caddy.
+    mem_limit: ${FRONTEND_MEM:-128m}
+    # En local: 0.0.0.0:8080. En la EC2: HTTP_BIND=127.0.0.1 y un puerto por entorno
+    # (8081 prod, 8082 test); el nginx del host lo publica por 80/443 con su dominio.
     ports:
       - "${HTTP_BIND:-0.0.0.0}:${HTTP_PORT:-8080}:8080"
     healthcheck:
@@ -102,30 +122,9 @@ services:
       timeout: 5s
       retries: 3
 
-  # HTTPS para producción: certificado de Let's Encrypt automático para DOMINIO.
-  # Solo arranca con `--profile https` (en local no se usa).
-  caddy:
-    image: caddy:2-alpine
-    profiles: [https]
-    restart: unless-stopped
-    environment:
-      DOMINIO: ${DOMINIO:-}
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    networks:
-      - spotit-publica
-    depends_on:
-      frontend:
-        condition: service_healthy
-
-# Sin `name:` fijo: Compose les antepone el proyecto (spotit_spotit-publica…). Así el
-# compose de CI (-p spotit-ci-N) tiene sus propias redes y su "basedatos" nunca se mezcla
-# con el de producción.
+# Sin `name:` fijo: Compose les antepone el proyecto (spotit-prod_spotit-publica…). Así cada
+# entorno y el compose de CI (-p spotit-ci-N) tienen sus propias redes y su "basedatos" nunca
+# se mezcla con el de otro entorno.
 networks:
   spotit-publica:
   spotit-datos:
@@ -134,5 +133,3 @@ networks:
 volumes:
   pgdata:
   media:
-  caddy_data:
-  caddy_config:

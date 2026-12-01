@@ -6,6 +6,8 @@ export const PASSWORD = 'girasol-azul-2026'
 export const UTEZ = { latitude: 18.8502834, longitude: -99.2007355, accuracy: 15 }
 export const FIXTURES = path.join(import.meta.dirname, 'fixtures')
 export const CAPTURAS = process.env.CAPTURAS === '1'
+/** Acepta certificados autofirmados: prueba local del proxy HTTPS (infra/proxy/prueba-local). */
+export const IGNORAR_HTTPS = process.env.E2E_IGNORAR_HTTPS === '1'
 
 export const ADMIN_EMAIL = 'e2e.admin@ejemplo.mx'
 
@@ -108,7 +110,7 @@ export async function crearReporteApi(
  * poder votarlo: el propio no se vota. No toca la sesión compartida de las pruebas.
  */
 export async function reporteAjeno(baseURL: string, fs: typeof import('node:fs')) {
-  const otra = await request.newContext({ baseURL })
+  const otra = await request.newContext({ baseURL, ignoreHTTPSErrors: IGNORAR_HTTPS })
   const email = `e2e.otra.${Date.now()}.${Math.random().toString(36).slice(2, 7)}@ejemplo.mx`
   const res = await otra.post('/api/auth/register/', {
     data: { email, nombre: 'Otra Persona', password: PASSWORD },
@@ -158,7 +160,7 @@ export async function cuentaNueva(
   baseURL: string,
   opciones: import('@playwright/test').BrowserContextOptions = {},
 ) {
-  const api = await request.newContext({ baseURL })
+  const api = await request.newContext({ baseURL, ignoreHTTPSErrors: IGNORAR_HTTPS })
   const email = `e2e.offline.${Date.now()}.${Math.random().toString(36).slice(2, 7)}@ejemplo.mx`
   // El registro tiene límite por minuto: si se alcanza, se espera lo que pide el servidor.
   let res = await api.post('/api/auth/register/', {
