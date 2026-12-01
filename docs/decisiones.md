@@ -204,6 +204,20 @@ Con esto se resuelven los pendientes "Ocultar o eliminar reportes desde el admin
 
 **Pruebas:** el backend simula el servicio de push. En e2e, el Chromium sin cabeza de Playwright no llega a un servicio de push real y deja el permiso de notificaciones siempre en `denied`, así que se simulan el permiso y `PushManager` en la página (servidor e interfaz reales). Lo que muestra el service worker se prueba como lógica pura (`src/push/avisoSW.ts`) y en un celular real con el túnel.
 
+## 2026-11-30 — Infraestructura y CI/CD (EC2, Docker, Jenkins)
+
+**Documentado, no desplegado.** El repositorio incluye todo lo necesario para desplegar en una EC2 con Ubuntu siguiendo el método de la materia; la guía está en [`docs/despliegue.md`](despliegue.md) y la relación con ITIL, ISO 20000, ISO 27001, NIST, Scrum y PCI DSS en [`docs/gestion-del-proceso.md`](gestion-del-proceso.md).
+
+**Puertos:** Jenkins (apt, no contenedor) ocupa el 8080 de la instancia. nginx sigue escuchando en el 8080 dentro de su contenedor, pero en producción se publica en `HTTP_BIND=127.0.0.1` y `HTTP_PORT=8081`, y la app sale por 80/443 con **Caddy** (servicio con perfil `https`, certificado de Let's Encrypt automático para `DOMINIO`). Se eligió Caddy frente a certbot porque no requiere tocar nginx ni programar renovaciones. En desarrollo nada cambia.
+
+**Redes explícitas con alias:** `spotit-publica` (frontend `web`, backend `api`, push-worker, caddy) y `spotit-datos` con `internal: true` (db `basedatos`, backend, push-worker). El push-worker va en las dos porque necesita salida a internet para los servicios de push, que una red interna no da. Docker no publica puertos desde una red interna, así que en desarrollo la base se une además a `spotit-dev` para conservar `127.0.0.1:5433`. nginx apunta a `api:8000` y `DATABASE_URL` a `basedatos`, los mismos alias que usa `infra/docker-manual.sh`. Las redes no llevan `name:` fijo: Compose antepone el proyecto y el CI (`-p spotit-ci-N`) queda aislado de producción.
+
+**Jenkins Multibranch:** CI (ruff + `manage.py test` en contenedores, oxlint + typecheck + vitest en `node:22-slim`, build de imágenes con el commit como etiqueta) en todas las ramas; despliegue con `infra/ec2/desplegar.sh` solo en `prod`. El compose de CI no usa el override ni publica puertos (Jenkins está en el 8080) y se borra con `down -v` en `post { always }`. Playwright queda como prueba local. Se dispara con el webhook `/github-webhook/` (plugin GitHub Integration, como en clase).
+
+**Permisos en la EC2:** `/opt/spotit` y su `.env` (600) son de `jenkins`, que es quien ejecuta `desplegar.sh` y el compose; el repo se clona con una *deploy key* de solo lectura generada en el servidor. La alternativa documentada es guardar el `.env` como credencial *Secret file* de Jenkins.
+
+**AWS Academy:** la IP pública cambia al reiniciar el laboratorio. Con IP elástica basta configurar DuckDNS una vez; si no se permite, hay que actualizar DuckDNS, la *Jenkins URL* y el webhook tras cada reinicio (pasos en `docs/despliegue.md`). Instancia recomendada `t3.small`; con `t2.micro` el script añade swap y hay que evitar builds en paralelo.
+
 ## Pendientes
 
 - **Difuminar caras y placas automáticamente:** la moderación ya es posible a mano (ocultar desde el panel); falta detectar o difuminar caras y placas antes de mostrar las fotos.
