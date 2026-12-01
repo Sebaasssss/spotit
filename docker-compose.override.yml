@@ -6,6 +6,10 @@ services:
     # 5433 por defecto para no chocar con otros Postgres locales.
     ports:
       - "127.0.0.1:${DB_HOST_PORT:-5433}:5432"
+    # spotit-datos es internal y Docker no publica puertos desde una red interna:
+    # en desarrollo la base se une además a spotit-dev para conservar el 5433.
+    networks:
+      spotit-dev:
 
   push-worker:
     # El código montado; tras editarlo: `docker compose restart push-worker`.
@@ -28,3 +32,6 @@ services:
     # Accesible solo desde esta máquina; lo usa el proxy de `npm run dev`.
     ports:
       - "127.0.0.1:${BACKEND_HOST_PORT:-8000}:8000"
+
+networks:
+  spotit-dev:
