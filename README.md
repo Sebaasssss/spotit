@@ -26,7 +26,7 @@ La app queda en <http://localhost:8080> (o el puerto de `HTTP_PORT`). nginx sirv
 | `db`       | PostgreSQL 16 con volumen `pgdata`        | `127.0.0.1:5433`     |
 | `push-worker` | Envía los avisos push encolados         | —                    |
 
-Redes: `spotit-publica` (frontend `web` ↔ backend `api`, push-worker) y `spotit-datos`, interna (backend y push-worker ↔ db `basedatos`). En desarrollo la base se une además a `spotit-dev` para publicar el 5433. En producción el frontend se publica en `127.0.0.1:8081` y la app sale por 80/443 con Caddy (`--profile https`); ver [docs/despliegue.md](docs/despliegue.md).
+Redes: `spotit-publica` (frontend `web` ↔ backend `api`, push-worker) y `spotit-datos`, interna (backend y push-worker ↔ db `basedatos`). En desarrollo la base se une además a `spotit-dev` para publicar el 5433. En la EC2 hay un proyecto de Compose por entorno (`spotit-test` y `spotit-prod`), cada uno publicado solo en `127.0.0.1`, y el nginx del host con certbot pone el HTTPS delante; ver [docs/despliegue.md](docs/despliegue.md).
 
 Sin Compose, con los comandos vistos en clase: `infra/docker-manual.sh subir | estado | bajar | limpiar` (en Git Bash, con `MSYS_NO_PATHCONV=1`).
 
@@ -53,6 +53,14 @@ CAPTURAS=1 npm run test:e2e                            # además guarda capturas
 ```
 
 La suite crea un ciudadano de prueba por tamaño de pantalla, simula la geolocalización (campus de la UTEZ) y el permiso negado, y pasa axe por cada pantalla.
+
+Detrás del mismo proxy HTTPS que en la EC2 (compose base, cookies `Secure` y certificado autofirmado):
+
+```sh
+bash infra/proxy/prueba-local/probar.sh subir          # https://localhost:8443
+cd frontend && E2E_BASE_URL=https://localhost:8443 E2E_IGNORAR_HTTPS=1 npx playwright test
+bash infra/proxy/prueba-local/probar.sh bajar
+```
 
 Playwright se ejecuta **solo en local**: el pipeline de Jenkins (`Jenkinsfile`) corre linters, pruebas del backend, vitest y el build de imágenes, pero no las pruebas e2e.
 
