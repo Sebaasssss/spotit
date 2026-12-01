@@ -12,7 +12,7 @@ Cómo el proyecto aplica los marcos vistos en las exposiciones de la materia. To
 ## ITIL e ISO/IEC 20000: gestión de cambios y servicio
 
 - **Cada cambio pasa por una rama y un pull request.** El trabajo sale de `develop` y vuelve a `develop` con PR; los commits son pequeños y con mensaje convencional (`feat:`, `fix:`, `docs:`).
-- **Promoción controlada.** `develop → test → main → prod`, y solo la hace el responsable. Nunca hay fusiones directas a `test`, `main` ni `prod` (`CLAUDE.md`, sección "Flujo de ramas").
+- **Promoción controlada.** `main` (subida inicial) → `develop` →PR→ `test` →PR→ `prod`, y solo la hace el responsable. Nunca hay fusiones directas a `main`, `test` ni `prod` (`CLAUDE.md`, sección "Flujo de ramas"). `main` conserva la base inicial (Fases 1 a 5), fusionada antes de adoptar el flujo; desde la Fase 6 no se toca.
 - **Validación automática.** El `Jenkinsfile` corre linters y pruebas en cada rama, y solo despliega desde `prod`.
 - **Despliegue repetible y reversible.** `infra/ec2/desplegar.sh` despliega siempre igual, espera a que los healthchecks estén sanos, falla si algo no arranca y permite volver a un commit anterior (`docs/despliegue.md`, §10).
 - **Disponibilidad.** Los healthchecks de `db`, `backend` y `frontend` y `depends_on: service_healthy` evitan arrancar un servicio antes que sus dependencias. Además, `restart: unless-stopped`.
