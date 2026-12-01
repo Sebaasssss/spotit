@@ -27,6 +27,11 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     serviceWorkers: 'block', // las pruebas no dependen del SW ni de su caché
+    // E2E_IGNORAR_HTTPS=1: certificado autofirmado del proxy local (infra/proxy/prueba-local).
+    // launchOptions cubre también los contextos que las pruebas crean a mano.
+    ignoreHTTPSErrors: process.env.E2E_IGNORAR_HTTPS === '1',
+    launchOptions:
+      process.env.E2E_IGNORAR_HTTPS === '1' ? { args: ['--ignore-certificate-errors'] } : {},
   },
   projects: [
     {

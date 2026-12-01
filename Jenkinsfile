@@ -1,14 +1,35 @@
-// Pipeline de SpotIt (Jenkins Multibranch Pipeline). Ver docs/despliegue.md.
+// Pipeline de SpotIt (Jenkins Multibranch Pipeline). Ver docs/despliegue.md §5.
 //
-// - develop, test, main y ramas de trabajo: solo CI (linters, pruebas y build de imágenes).
-// - prod: CI y además despliegue en esta misma EC2 con infra/ec2/desplegar.sh.
-// - Se dispara con el webhook de GitHub: http://IP_PUBLICA:8080/github-webhook/ (push).
+// Flujo de ramas: main (subida inicial, no se toca) → develop →PR→ test →PR→ prod.
+// - develop y los PR: solo CI (linters, pruebas y build de imágenes).
+// - test: CI y despliegue del entorno de pruebas  (proyecto spotit-test, credencial spotit-env-test).
+// - prod: CI y despliegue de producción           (proyecto spotit-prod, credencial spotit-env-prod).
+// - main no se construye: el job solo descubre develop, test, prod y PR-* (filtro del job).
+// Se dispara con el webhook de GitHub (/github-webhook/, evento push y pull request).
+//
+// Credenciales de Jenkins (nada de esto vive en el repo ni en el servidor):
+// - github-spotit    Username with password: usuario de GitHub + token fine-grained de solo
+//                    lectura (lo usa la fuente de ramas del job, no este archivo).
+// - spotit-env-test  Secret file: el .env del entorno de pruebas.
+// - spotit-env-prod  Secret file: el .env de producción.
 //
 // Jenkins está instalado en la EC2 con apt (no en contenedor) y el usuario jenkins está en
 // el grupo docker. Todo corre en contenedores: no hace falta Python ni Node en el servidor.
 // El compose de CI usa solo docker-compose.yml (sin el override), un proyecto por build y no
-// publica ningún puerto en el host (Jenkins ocupa el 8080). Playwright no corre aquí: se
-// ejecuta en local (ver README).
+// publica ningún puerto en el host. Playwright no corre aquí: se ejecuta en local (ver README).
+
+// Copia el .env del entorno desde su credencial, despliega y lo borra pase lo que pase.
+// El nombre de la variable va entre comillas simples: Groovy no interpola el secreto.
+def desplegar(String entorno, String credencial) {
+    withCredentials([file(credentialsId: credencial, variable: 'ENV_ENTORNO')]) {
+        try {
+            sh 'install -m 600 "$ENV_ENTORNO" .env'
+            sh "bash infra/ec2/desplegar.sh ${entorno}"
+        } finally {
+            sh 'rm -f .env'
+        }
+    }
+}
 
 pipeline {
     agent any
@@ -22,7 +43,6 @@ pipeline {
 
     environment {
         // Proyecto de Compose propio de este build: redes, volúmenes y contenedores aparte.
-        CI_PROYECTO = "spotit-ci-${env.BUILD_NUMBER}"
         COMPOSE_CI = "docker compose -p spotit-ci-${env.BUILD_NUMBER} -f docker-compose.yml"
     }
 
@@ -52,6 +72,9 @@ POSTGRES_USER=spotit
 POSTGRES_PASSWORD=${CLAVE_DB}
 POSTGRES_DB=spotit
 DATABASE_URL=postgres://spotit:${CLAVE_DB}@basedatos:5432/spotit
+DB_SHARED_BUFFERS=32MB
+DB_MAX_CONNECTIONS=30
+DB_MEM=256m
 EOF
                 '''
                 // ruff en un contenedor de Python, con el usuario de Jenkins para no dejar
@@ -65,6 +88,13 @@ EOF
                 // manage.py test dentro del contenedor del backend; arranca solo la base (sin puertos).
                 sh '$COMPOSE_CI build backend'
                 sh '$COMPOSE_CI run --rm backend python manage.py test --noinput'
+            }
+            post {
+                // Aquí y no al final: el despliegue reemplaza el .env de CI, y sin él Compose
+                // no puede interpolar el archivo para bajar este proyecto.
+                always {
+                    sh '$COMPOSE_CI down -v --remove-orphans --rmi local || true'
+                }
             }
         }
 
@@ -80,33 +110,39 @@ EOF
             }
         }
 
+        // En test y prod las imágenes las construye el despliegue: construirlas aquí también
+        // duplicaría el trabajo más pesado del pipeline en una instancia de 2 GB.
         stage('Build de imágenes') {
+            when { not { anyOf { branch 'test'; branch 'prod' } } }
             steps {
                 sh 'docker build -t spotit-backend:$ETIQUETA backend'
                 sh 'docker build -t spotit-frontend:$ETIQUETA frontend'
             }
+            post {
+                always {
+                    sh 'docker image rm spotit-backend:$ETIQUETA spotit-frontend:$ETIQUETA 2>/dev/null || true'
+                }
+            }
         }
 
-        stage('Despliegue') {
+        stage('Despliegue: test') {
+            when { branch 'test' }
+            steps {
+                script { desplegar('test', 'spotit-env-test') }
+            }
+        }
+
+        stage('Despliegue: prod') {
             when { branch 'prod' }
             steps {
-                // Por defecto el .env de producción vive en el servidor (/opt/spotit/.env, 600).
-                // Alternativa (credencial «Secret file» de Jenkins con id spotit-env-prod):
-                //   withCredentials([file(credentialsId: 'spotit-env-prod', variable: 'ENV_PROD')]) {
-                //       sh 'install -m 600 "$ENV_PROD" /opt/spotit/.env'
-                //   }
-                // Se ejecuta la copia del script de este build (la de la rama prod), que a su
-                // vez actualiza /opt/spotit y levanta el compose base.
-                sh 'bash infra/ec2/desplegar.sh'
+                script { desplegar('prod', 'spotit-env-prod') }
             }
         }
     }
 
     post {
         always {
-            sh '$COMPOSE_CI down -v --remove-orphans || true'
             sh 'rm -f .env'
-            sh 'docker image rm spotit-backend:$ETIQUETA spotit-frontend:$ETIQUETA 2>/dev/null || true'
         }
         success {
             echo "OK: ${env.BRANCH_NAME} ${env.ETIQUETA}"

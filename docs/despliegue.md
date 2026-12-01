@@ -1,108 +1,112 @@
-# Despliegue de SpotIt en AWS (EC2 + Docker + Jenkins)
+# Despliegue en AWS (EC2 + Docker + Jenkins + nginx con certbot)
 
-Guía paso a paso para llevar SpotIt a una instancia EC2 con Ubuntu, siguiendo el método visto en la materia: SSH (`.pem`) o PuTTY (`.ppk`), Docker desde el repositorio oficial, Jenkins LTS con apt y un webhook de GitHub. **Todavía no se ha desplegado nada**: este documento y los archivos de `infra/` describen cómo se hará.
+Guía paso a paso para llevar SpotIt (y el segundo proyecto del equipo) a **una sola** instancia EC2 con Ubuntu, siguiendo el método visto en la materia: SSH (`.pem`) o PuTTY (`.ppk`), Docker desde el repositorio oficial, Jenkins LTS con apt, webhooks de GitHub, DuckDNS y certbot. **Todavía no se ha desplegado nada**: este documento y los archivos de `infra/` describen cómo se hará.
 
 Archivos:
 
 | Archivo | Para qué |
 |---|---|
-| [`infra/ec2/configurar-ec2.sh`](../infra/ec2/configurar-ec2.sh) | Prepara la instancia (Git, Docker, Jenkins). Idempotente; sirve como *user data* o por SSH. |
-| [`infra/ec2/desplegar.sh`](../infra/ec2/desplegar.sh) | Trae `prod`, levanta el compose base, espera a que esté sano. Lo usa Jenkins. |
-| [`Jenkinsfile`](../Jenkinsfile) | Pipeline Multibranch: CI en todas las ramas, despliegue solo en `prod`. |
-| [`docker-compose.yml`](../docker-compose.yml) | Servicios, redes con alias, volúmenes y `caddy` (perfil `https`). |
-| [`infra/caddy/Caddyfile`](../infra/caddy/Caddyfile) | HTTPS automático con Let's Encrypt. |
-| [`infra/docker-manual.sh`](../infra/docker-manual.sh) | La misma arquitectura sin Compose, con los comandos de clase. |
+| [`infra/ec2/configurar-ec2.sh`](../infra/ec2/configurar-ec2.sh) | Prepara la instancia: Git, Docker, Jenkins, swap, nginx y certbot. Idempotente; sirve como *user data* o por SSH. |
+| [`infra/proxy/agregar-sitio.sh`](../infra/proxy/agregar-sitio.sh) | Publica un proyecto por HTTPS: bloque `server` en el nginx del host + certificado con certbot. |
+| [`infra/ec2/desplegar.sh`](../infra/ec2/desplegar.sh) | Levanta un entorno (`test` o `prod`) con su propio `docker compose -p`, espera a que esté sano y comprueba `/api/health/`. Lo usa Jenkins. |
+| [`Jenkinsfile`](../Jenkinsfile) | Pipeline Multibranch: CI en `develop` y los PR; CI + despliegue en `test` y en `prod`. |
+| [`docker-compose.yml`](../docker-compose.yml) | Servicios, redes con alias, volúmenes y topes de memoria. |
+| [`infra/docker-manual.sh`](../infra/docker-manual.sh) | La misma arquitectura sin Compose, con los comandos de clase (didáctico, para local). |
+| [`infra/proxy/prueba-local/`](../infra/proxy/prueba-local/probar.sh) | Prueba en local la cadena de la EC2 (proxy HTTPS con el bloque de `agregar-sitio.sh` → nginx del contenedor → Django) para correr el e2e detrás de ella. |
 
 ## 1. Arquitectura
 
 ```mermaid
 flowchart TB
   usuario(["Navegador / PWA"])
-  github(["GitHub<br/>webhook push"])
+  github(["GitHub<br/>webhook"])
 
   subgraph ec2["EC2 Ubuntu — grupo de seguridad: 22 (tu IP), 80, 443, 8080"]
-    jenkins["Jenkins LTS (apt + systemd)<br/>:8080"]
-    subgraph docker["Docker"]
-      caddy["caddy<br/>:80 y :443 → web:8080"]
-      subgraph publica["red spotit-publica"]
-        web["frontend · alias web<br/>nginx :8080 (host 127.0.0.1:8081)"]
-      end
-      api["backend · alias api<br/>gunicorn :8000"]
-      worker["push-worker<br/>enviar_push --loop"]
-      subgraph datos["red spotit-datos (internal: sin salida)"]
-        db[("db · alias basedatos<br/>PostgreSQL 16 :5432")]
-      end
-      pgdata[("volumen pgdata")]
-      media[("volumen media")]
-      certs[("caddy_data / caddy_config")]
+    proxy["nginx del host + certbot<br/>:80 y :443<br/>un server por dominio"]
+    jenkins["Jenkins LTS (apt)<br/>:8080"]
+    subgraph prod["proyecto spotit-prod"]
+      webp["frontend (web)<br/>127.0.0.1:8081"]
+      apip["backend (api)"]
+      wp["push-worker"]
+      dbp[("db (basedatos)")]
     end
+    subgraph test["proyecto spotit-test"]
+      webt["frontend (web)<br/>127.0.0.1:8082"]
+      apit["backend (api)"]
+      wt["push-worker"]
+      dbt[("db (basedatos)")]
+    end
+    otro["segundo proyecto<br/>127.0.0.1:8091 y :8092"]
   end
 
   push(["Servicios de push<br/>FCM · Apple · Mozilla"])
 
-  usuario -- "HTTPS 443" --> caddy
-  github -- "http://IP:8080/github-webhook/" --> jenkins
-  jenkins -- "desplegar.sh (solo prod)" --> docker
-  caddy --> web
-  web -- "/api → api:8000" --> api
-  api -- "basedatos:5432" --> db
-  worker -- "basedatos:5432" --> db
-  worker -- "HTTPS" --> push
-  db --- pgdata
-  api --- media
-  web -. "solo lectura" .- media
-  caddy --- certs
+  usuario -- "https://spotit-…duckdns.org" --> proxy
+  usuario -- "https://spotit-test-…duckdns.org" --> proxy
+  proxy --> webp
+  proxy --> webt
+  proxy --> otro
+  proxy -. "opcional: https://jenkins-…" .-> jenkins
+  github -- "/github-webhook/" --> jenkins
+  jenkins -- "desplegar.sh test / prod" --> prod
+  jenkins --> test
+  webp --> apip --> dbp
+  wp --> dbp
+  webt --> apit --> dbt
+  wt --> dbt
+  wp --> push
+  wt --> push
 ```
 
-- `spotit-publica`: `caddy`, `frontend` (alias `web`), `backend` (alias `api`) y `push-worker`. Tiene salida a internet (el worker la necesita para enviar los avisos).
-- `spotit-datos` (`internal: true`): `db` (alias `basedatos`), `backend` y `push-worker`. Sin salida a internet y sin puertos publicables: la base nunca queda expuesta.
-- Compose antepone el nombre del proyecto a las redes (`spotit_spotit-publica`, `spotit_spotit-datos`); así el CI (`-p spotit-ci-N`) tiene redes propias y su `basedatos` nunca se mezcla con el de producción. `docker-manual.sh` crea `spotit-publica` y `spotit-datos` tal cual.
+- **Una sola configuración HTTPS para todos los proyectos:** el nginx del host termina el TLS de todos los dominios (un bloque `server` y un certificado por dominio) y reenvía a `127.0.0.1:<puerto>` del proyecto. Ningún contenedor publica puertos hacia fuera.
+- **Un proyecto de Compose por entorno:** `docker compose -p spotit-test` y `-p spotit-prod`. Compose antepone el proyecto a redes, volúmenes y contenedores (`spotit-prod_pgdata`, `spotit-prod-db-1`), así que los entornos no comparten nada: cada uno tiene su base, sus fotos y su `basedatos`.
+- **Redes de cada entorno:** `spotit-publica` (frontend `web`, backend `api`, push-worker; con salida a internet, que el worker necesita para los avisos) y `spotit-datos` con `internal: true` (db `basedatos`, backend, push-worker): la base no tiene salida a internet ni puertos publicables.
+- **Cadena de un request:** navegador → nginx del host (TLS; fija `X-Forwarded-Proto: https` y **sobrescribe** `X-Forwarded-For` con la IP real) → nginx del contenedor (sirve la PWA, añade su IP a `X-Forwarded-For`) → gunicorn. Django confía en `X-Forwarded-Proto` (`SECURE_PROXY_SSL_HEADER`) y toma la IP del cliente de la penúltima entrada (`NUM_PROXIES=2`) para los límites de intentos.
 
-### Puertos de la instancia
+### Puertos
 
-| Puerto | Qué | Abierto a |
+**Grupo de seguridad** (lo único accesible desde fuera):
+
+| Puerto | Qué | Origen |
 |---|---|---|
 | 22 | SSH | **Solo tu IP** |
-| 8080 | Jenkins (en el host, con apt) | Internet o tu IP + rangos de webhooks de GitHub (ver §5) |
-| 80 | Caddy: reto de Let's Encrypt y redirección a HTTPS | Internet |
-| 443 | Caddy: la app (HTTPS) | Internet |
-| 8081 | nginx del frontend, publicado solo en `127.0.0.1` | Nadie de fuera (no va en el grupo de seguridad) |
-| 8000 | backend | **Nunca** (no se publica en el host) |
-| 5432 | PostgreSQL | **Nunca** (red interna) |
+| 80 | nginx del host: reto de Let's Encrypt y redirección a HTTPS | 0.0.0.0/0 |
+| 443 | nginx del host: todos los proyectos por HTTPS | 0.0.0.0/0 |
+| 8080 | Jenkins | 0.0.0.0/0 (lo pide la rúbrica; ver §7 para limitarlo) |
+| 3306 | MySQL, **solo** si el segundo proyecto lo usa y se requiere acceso externo | Las IP que se necesiten, nunca 0.0.0.0/0 si se puede evitar |
 
-El conflicto Jenkins ↔ nginx se resuelve así: el contenedor de nginx sigue escuchando en el 8080 **por dentro**, pero en la EC2 se publica en `HTTP_BIND=127.0.0.1` y `HTTP_PORT=8081`; Caddy lo alcanza por la red (`web:8080`). En desarrollo nada cambia (`0.0.0.0:8080`).
+**Puertos locales** (solo `127.0.0.1`, **no** van en el grupo de seguridad; los usa el nginx del host):
+
+| Puerto | Proyecto | Dominio (ejemplo) |
+|---|---|---|
+| 8080 | Jenkins (escucha en todas las interfaces) | `jenkins-xxx.duckdns.org` (opcional) |
+| 8081 | spotit-prod | `spotit-xxx.duckdns.org` |
+| 8082 | spotit-test | `spotit-test-xxx.duckdns.org` |
+| 8091 | segundo proyecto, prod | `proyecto2-xxx.duckdns.org` |
+| 8092 | segundo proyecto, test | `proyecto2-test-xxx.duckdns.org` |
+
+Nunca se publican 5432 ni 8000: la base y el backend solo existen dentro de las redes de Docker.
 
 ## 2. Crear la instancia
 
 1. **AMI:** Ubuntu Server 24.04 LTS (64 bits, x86).
-2. **Tipo:** `t3.small` (2 vCPU, 2 GB). En AWS Academy pueden estar restringidos algunos tipos; si solo se permite `t2.micro` (1 GB), cuenta con el swap de 2 GB que crea el script y evita builds en paralelo (el `Jenkinsfile` ya usa `disableConcurrentBuilds`, pero varias ramas pueden coincidir: dispara una a la vez). Disco: 20–30 GB gp3 (imágenes de Docker y Jenkins).
-3. **Par de llaves:** crea uno nuevo. `.pem` para SSH (Linux, macOS, PowerShell) o `.ppk` para PuTTY. Guárdalo fuera del repo; no se puede volver a descargar.
-4. **Grupo de seguridad** (reglas de entrada; por defecto solo trae el 22):
+2. **Tipo:** `t3.small` (2 vCPU, 2 GB). Si el laboratorio permite `t3.medium` (4 GB), úsala: con dos proyectos en dos entornos más Jenkins, 2 GB obliga a usar swap (ver §6).
+3. **Disco: 30 GB gp3.** Los 8 GB por defecto no alcanzan: Jenkins, las imágenes de dos proyectos, la caché de build y 4 GB de swap.
+4. **Par de llaves:** crea uno nuevo. `.pem` para SSH (Linux, macOS, PowerShell) o `.ppk` para PuTTY. Guárdalo fuera del repo; no se puede volver a descargar.
+5. **Grupo de seguridad:** las reglas de la tabla de §1. **Nunca** abras 5432, 8000 ni los 808x locales.
+6. **User data** (opcional): en *Advanced details → User data* pega el contenido de `infra/ec2/configurar-ec2.sh`. Corre como root al primer arranque; la salida queda en `/var/log/cloud-init-output.log`.
 
-   | Tipo | Puerto | Origen |
-   |---|---|---|
-   | SSH | 22 | Mi IP |
-   | TCP personalizado | 8080 | 0.0.0.0/0 (o tu IP + rangos de GitHub, ver §5) |
-   | HTTP | 80 | 0.0.0.0/0 |
-   | HTTPS | 443 | 0.0.0.0/0 |
+### DuckDNS: un subdominio por proyecto y entorno
 
-   **Nunca** abras 5432 ni 8000.
-5. **User data** (opcional): en *Advanced details → User data* pega el contenido de `infra/ec2/configurar-ec2.sh`. Corre como root al primer arranque; la salida queda en `/var/log/cloud-init-output.log`.
-
-### IP pública, IP elástica y DuckDNS
-
-- Crea un subdominio gratis en <https://www.duckdns.org> (p. ej. `spotit-xxx.duckdns.org`). El **token** de DuckDNS es secreto: no va al repo.
-- **Con IP elástica** (EC2 → Elastic IPs → Allocate → Associate): apunta DuckDNS a esa IP una vez y listo.
-- **Si el laboratorio no permite IP elástica** (AWS Academy cambia la IP pública cada vez que se reinicia el laboratorio), tras cada arranque:
-  1. Actualiza DuckDNS con la IP nueva desde el servidor (el token en un archivo `600`, nunca en el repo):
-     ```sh
-     echo 'TU_TOKEN' | sudo tee /etc/duckdns.token >/dev/null && sudo chmod 600 /etc/duckdns.token
-     curl -s "https://www.duckdns.org/update?domains=spotit-xxx&token=$(sudo cat /etc/duckdns.token)&ip="
-     ```
-     (`ip=` vacío: DuckDNS toma la IP de quien llama). Puedes dejarlo en el `crontab` de root cada 5 minutos.
-  2. **Jenkins cambia de URL** (`http://IP_NUEVA:8080`): actualiza *Manage Jenkins → System → Jenkins URL*.
-  3. **El webhook de GitHub deja de llegar**: edita su *Payload URL* con la IP nueva (o usa `http://spotit-xxx.duckdns.org:8080/github-webhook/`, que sigue valiendo tras actualizar DuckDNS).
-  4. La app sigue en `https://spotit-xxx.duckdns.org`: el certificado es del dominio, no de la IP.
+- Cada integrante del equipo usa **su propia cuenta** de <https://www.duckdns.org> y crea los subdominios de **su** proyecto (uno para prod y uno para test; quien administre Jenkins, uno más si el webhook va por HTTPS). Todos apuntan a la IP pública de la misma EC2. Los nombres no van fijos en el código: se pasan a `agregar-sitio.sh` y al `.env` de cada entorno (`DOMINIO`).
+- El **token** de DuckDNS es secreto: no va al repo ni se comparte entre cuentas.
+- **Con IP elástica** (EC2 → Elastic IPs → Allocate → Associate): cada quien apunta sus subdominios a esa IP una vez y listo.
+- **Si el laboratorio no permite IP elástica** (AWS Academy cambia la IP pública cada vez que se reinicia el laboratorio), tras cada arranque **cada integrante** actualiza sus subdominios. Desde el servidor, con el token en un archivo `600`:
+  ```sh
+  echo 'TU_TOKEN' | sudo tee /etc/duckdns-spotit.token >/dev/null && sudo chmod 600 /etc/duckdns-spotit.token
+  curl -s "https://www.duckdns.org/update?domains=spotit-xxx,spotit-test-xxx&token=$(sudo cat /etc/duckdns-spotit.token)&ip="
+  ```
+  (`ip=` vacío: DuckDNS toma la IP de quien llama). Puede quedar en el `crontab` de root cada 5 minutos, un archivo de token por cuenta. Los certificados no cambian: son del dominio, no de la IP. Si el webhook usa `http://IP:8080`, también hay que editar su *Payload URL*; con el dominio de Jenkins (§7) no.
 
 ## 3. Conectarse
 
@@ -115,156 +119,259 @@ Con PuTTY: *Session → Host* `ubuntu@IP_PUBLICA`, *Connection → SSH → Auth 
 
 ## 4. Configurar la EC2 (`configurar-ec2.sh`)
 
-Si no lo pusiste como *user data*:
+Si no lo pusiste como *user data*, copia el repo al servidor y córrelo. El repo hace falta en el servidor solo para los scripts de `infra/` (Jenkins clona su propia copia):
 
 ```sh
-git clone https://github.com/TU_USUARIO/spotit.git /tmp/spotit-setup   # o copia el script con scp
-sudo bash /tmp/spotit-setup/infra/ec2/configurar-ec2.sh
+git clone https://github.com/TU_USUARIO/spotit.git ~/spotit   # repo privado: usuario + token de solo lectura como contraseña
+sudo bash ~/spotit/infra/ec2/configurar-ec2.sh
 exit    # vuelve a entrar para que ubuntu use docker sin sudo
 ```
 
-Hace, en el orden de la clase: `apt update` + Git; Docker desde el repo oficial (llave en `/etc/apt/keyrings/docker.asc`, `docker.list`, `docker-ce … docker-compose-plugin`); `usermod -aG docker` para `ubuntu`; Jenkins LTS (`fontconfig openjdk-21-jre`, llave `jenkins.io-2026.key`, repo `debian-stable`, `systemctl`). Añadidos comentados en el script: `jenkins` en el grupo `docker`, 2 GB de swap, `/opt/spotit` (dueño `jenkins`) y una *deploy key*. Al final imprime versiones, IP, contraseña inicial de Jenkins y la llave pública.
+(Alternativa sin token: `scp -r infra ubuntu@IP:~/spotit/` desde tu equipo.)
 
-## 5. Jenkins
+Qué hace, en el orden de la clase y con lo que necesita una instancia compartida:
+
+1. `apt update` + Git.
+2. Docker desde el repo oficial (llave en `/etc/apt/keyrings/docker.asc`, `docker.list`, `docker-ce … docker-compose-plugin`).
+3. `usermod -aG docker` para `ubuntu`.
+4. Jenkins LTS (`fontconfig openjdk-21-jre`, llave `jenkins.io-2026.key`, repo `debian-stable`, `systemctl`), `jenkins` en el grupo `docker`, **máximo de Java 512 MB** (override de systemd) y **un solo ejecutor** (`init.groovy.d/un-ejecutor.groovy`).
+5. Swap de 4 GB con `swappiness=10`; logs de Docker rotados (10 MB × 3) y caché de build con tope de 3 GB (`/etc/docker/daemon.json`).
+6. **nginx + certbot** (`nginx certbot python3-certbot-nginx`): ajustes comunes en `/etc/nginx/conf.d/spotit-proxy.conf`, un sitio por defecto que cierra las peticiones a dominios desconocidos (`return 444`) y `certbot.timer` activo para la renovación.
+
+Al final imprime versiones, estado de la renovación, swap, disco libre, IP pública y la contraseña inicial de Jenkins.
+
+## 5. Proxy inverso y certificados (`agregar-sitio.sh`)
+
+Con el subdominio apuntando ya a la IP de la instancia, se publica cada proyecto y entorno:
+
+```sh
+cd ~/spotit
+export CERTBOT_EMAIL=tu@correo.com
+sudo -E bash infra/proxy/agregar-sitio.sh spotit-xxx.duckdns.org 8081        # SpotIt prod
+sudo -E bash infra/proxy/agregar-sitio.sh spotit-test-xxx.duckdns.org 8082   # SpotIt test
+sudo -E bash infra/proxy/agregar-sitio.sh jenkins-xxx.duckdns.org 8080 50m   # Jenkins por HTTPS (opcional)
+```
+
+Argumentos: `<dominio> <puerto> [tamaño_máximo] [ws]`. El tamaño máximo por defecto es `12m` (SpotIt sube fotos de hasta 10 MB más el formulario); `ws` añade las cabeceras de WebSockets. `--imprimir` muestra el bloque sin instalar nada.
+
+Qué hace:
+
+1. Escribe `/etc/nginx/sites-available/<dominio>.conf` (un `server` que reenvía a `127.0.0.1:<puerto>` con `Host`, `X-Real-IP`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port` y `X-Forwarded-For` **sobrescrito**), lo habilita, valida con `nginx -t` (si falla, deja todo como estaba) y recarga.
+2. Comprueba con el servicio de metadatos que el dominio resuelve a la IP de esta instancia; si no, se detiene antes de gastar intentos de Let's Encrypt (límite de 5 fallos por hora).
+3. `certbot --nginx -d <dominio> --redirect --keep-until-expiring`: pide el certificado, lo instala en el bloque y redirige http → https. Si ya existía uno vigente, solo lo vuelve a instalar.
+
+Es idempotente: si cambia el puerto o el tamaño, se vuelve a correr con los valores nuevos.
+
+**Renovación:** el paquete de certbot instala `certbot.timer`, que intenta renovar dos veces al día y recarga nginx cuando renueva. Comprobaciones:
+
+```sh
+systemctl list-timers certbot.timer      # próxima ejecución
+sudo certbot certificates                # dominios y fechas de caducidad
+sudo certbot renew --dry-run             # simula la renovación de todos
+```
+
+## 6. Memoria en 2 GB
+
+Jenkins, los dos entornos de SpotIt y el segundo proyecto comparten la instancia. Medidas:
+
+- **Topes por contenedor** (`mem_limit` en el compose, ajustables por entorno en el `.env`) y Postgres con `shared_buffers` y `max_connections` bajos.
+- **Jenkins** con `-Xmx512m` y **un solo ejecutor**: nunca compilan dos ramas ni dos proyectos a la vez.
+- En `test` y `prod` las imágenes se construyen una sola vez (en el despliegue).
+- **4 GB de swap** para los picos de los builds (Vite, TypeScript, `npm ci`), que serán lentos pero no mueren.
+
+Presupuesto estimado (se mide en el despliegue con `free -m` y `docker stats --no-stream`):
+
+| Qué | Tope | Uso esperado en reposo |
+|---|---|---|
+| Ubuntu, Docker, nginx del host | — | ~350 MB |
+| Jenkins (`-Xmx512m`) | — | ~600 MB |
+| spotit-prod: db / backend (2 workers) / push-worker / frontend | 256m / 320m / 160m / 64m | ~330 MB |
+| spotit-test: db / backend (1 worker) / push-worker / frontend | 192m / 224m / 128m / 64m | ~230 MB |
+| Segundo proyecto (prod + test) | a acordar | ~400 MB |
+| **Total** | | **~1.9 GB** (al límite: el swap absorbe los builds) |
+
+Valores en el `.env` de cada entorno:
+
+| Variable | prod | test |
+|---|---|---|
+| `WEB_CONCURRENCY` | 2 | 1 |
+| `DB_MEM` / `BACKEND_MEM` / `WORKER_MEM` / `FRONTEND_MEM` | `256m` / `320m` / `160m` / `64m` | `192m` / `224m` / `128m` / `64m` |
+| `DB_SHARED_BUFFERS` / `DB_MAX_CONNECTIONS` | `64MB` / `30` | `32MB` / `20` |
+
+Si un contenedor llega a su tope, Docker lo reinicia (`restart: unless-stopped`) y `docker inspect` muestra `OOMKilled: true`: sube ese tope y baja otro.
+
+## 7. Jenkins
 
 1. Abre `http://IP_PUBLICA:8080` y pega la contraseña inicial (`sudo cat /var/lib/jenkins/secrets/initialAdminPassword`).
 2. *Install suggested plugins*. Después, en *Manage Jenkins → Plugins*, instala **GitHub Integration** (*GitHub Integration Plugin for Jenkins*), como en clase.
-3. Crea el **usuario administrador** con contraseña fuerte (Jenkins queda expuesto en el 8080).
-4. *Manage Jenkins → System → Jenkins URL*: `http://IP_PUBLICA:8080/`.
-5. **Credencial para leer el repo** (si es privado): *Manage Jenkins → Credentials → Global → Add*: *Username with password* con tu usuario de GitHub y un **token de acceso de solo lectura** (*fine-grained*, permiso *Contents: Read* sobre este repo). ID: `github-spotit`.
+3. Crea el **usuario administrador** con contraseña fuerte. En *Manage Jenkins → Security*: sin acceso anónimo de lectura.
+4. *Manage Jenkins → System → Jenkins URL*: `https://jenkins-xxx.duckdns.org/` si lo publicaste con `agregar-sitio.sh`, o `http://IP_PUBLICA:8080/`.
+5. **Credenciales** (*Manage Jenkins → Credentials → System → Global → Add credentials*). Nada de esto va al repo ni a un archivo del servidor:
+
+   | ID | Tipo | Contenido |
+   |---|---|---|
+   | `github-spotit` | *Username with password* | Usuario de GitHub y, como contraseña, un token **fine-grained** limitado a este repo con permisos de solo lectura: *Contents: Read*, *Metadata: Read* y *Pull requests: Read*. |
+   | `spotit-env-test` | *Secret file* | El `.env` del entorno de pruebas (§8). |
+   | `spotit-env-prod` | *Secret file* | El `.env` de producción (§8). |
+
+   Sin permiso de *Commit statuses*, Jenkins no puede marcar el resultado en los PR de GitHub (solo deja un aviso en su log); el resultado se ve en Jenkins. Es el precio de un token de solo lectura.
 6. **Nuevo job → Multibranch Pipeline** `spotit`:
    - *Branch Sources → GitHub*: credencial `github-spotit`, URL del repo.
+   - *Behaviours*: *Discover branches* (todas), *Discover pull requests from origin* y **ningún** *Discover pull requests from forks* (un PR de un fork correría código ajeno con permisos de docker).
+   - *Filter by name (with wildcards)*: Include `develop test prod PR-*`. Así `main`, que ya no se toca, no se construye.
    - *Build Configuration*: `by Jenkinsfile`, ruta `Jenkinsfile`.
-   - *Scan Multibranch Pipeline Triggers*: marca *Periodically if not otherwise run* (p. ej. 15 min) como respaldo por si un webhook no llega.
+   - *Scan Multibranch Pipeline Triggers*: *Periodically if not otherwise run* (p. ej. 15 min) como respaldo por si un webhook no llega.
 7. **Webhook en GitHub** (*Settings → Webhooks → Add webhook*):
-   - Payload URL: `http://IP_PUBLICA:8080/github-webhook/`
-   - Content type: `application/json`
-   - Evento: *Just the push event*.
+   - Payload URL: `https://jenkins-xxx.duckdns.org/github-webhook/` (o `http://IP_PUBLICA:8080/github-webhook/`).
+   - Content type: `application/json`.
+   - Eventos: *Let me select individual events* → **Pushes** y **Pull requests**.
 
-   **Qué necesita Multibranch para el webhook:** la fuente de ramas *GitHub* la aporta el plugin **GitHub Branch Source** (viene con los sugeridos) y el endpoint `/github-webhook/` lo atiende el plugin **GitHub**, que es su dependencia. Con eso, cada push hace que Jenkins re-indexe la rama y lance su build. Si con *GitHub Integration* el push no dispara nada, revisa en *Manage Jenkins → System → GitHub* que los *hooks* estén gestionados por Jenkins o queda el escaneo periódico del paso 6.
-8. **Limitar el 8080** (opcional, más seguro): en el grupo de seguridad cambia `0.0.0.0/0` por tu IP más los rangos de webhooks de GitHub (lista `hooks` de <https://api.github.com/meta>; cambian de vez en cuando).
+   El endpoint `/github-webhook/` lo atiende el plugin **GitHub** (dependencia de *GitHub Branch Source*, que viene con los sugeridos). Cada push o PR hace que Jenkins re-indexe y lance el build de esa rama.
 
 ### Qué hace el pipeline en cada rama
 
-| Rama | Checkout | Backend (ruff + `manage.py test`) | Frontend (oxlint + typecheck + vitest) | Build de imágenes (tag = commit) | Despliegue |
-|---|---|---|---|---|---|
-| `feat/…`, `fix/…` (si se indexan) | ✔ | ✔ | ✔ | ✔ | — |
-| `develop` | ✔ | ✔ | ✔ | ✔ | — |
-| `test` | ✔ | ✔ | ✔ | ✔ | — |
-| `main` | ✔ | ✔ | ✔ | ✔ | — |
-| `prod` | ✔ | ✔ | ✔ | ✔ | ✔ `infra/ec2/desplegar.sh` |
+| Rama | Backend (ruff + `manage.py test`) | Frontend (oxlint + typecheck + vitest) | Build de imágenes | Despliegue |
+|---|---|---|---|---|
+| `develop` | ✔ | ✔ | ✔ (tag = commit, se borran al final) | — |
+| `PR-*` (hacia `develop`, `test` o `prod`) | ✔ | ✔ | ✔ | — |
+| `test` | ✔ | ✔ | en el despliegue | ✔ `spotit-test` con `spotit-env-test` |
+| `prod` | ✔ | ✔ | en el despliegue | ✔ `spotit-prod` con `spotit-env-prod` |
+| `main` | no se construye (filtro del job) | | | |
 
-- Las pruebas del backend corren con `docker compose -p spotit-ci-${BUILD_NUMBER} -f docker-compose.yml` (sin el override): solo `db` y `backend`, **sin publicar puertos** en el host, con un `.env` de CI generado en el momento (no secreto) y `down -v` en `post { always }`.
+- Las pruebas del backend corren con `docker compose -p spotit-ci-${BUILD_NUMBER} -f docker-compose.yml` (sin el override): solo `db` y `backend`, **sin publicar puertos**, con un `.env` de CI generado en el momento (valores aleatorios, no secretos) y `down -v --rmi local` al terminar la etapa.
+- **El despliegue:** el Jenkinsfile copia la credencial del entorno a `./.env` (permisos 600), corre `infra/ec2/desplegar.sh test|prod` y borra el `.env` pase lo que pase. Los contenedores conservan sus variables; el archivo no se queda en el disco.
+- `desplegar.sh` se niega a desplegar si el `.env` publica fuera de `127.0.0.1`, tiene `DEBUG` activo, le faltan `HTTP_PORT` o `DOMINIO`, o la base no apunta a `basedatos`. Al final comprueba `/api/health/` por el puerto local con el `Host` del dominio.
 - **Playwright no corre en Jenkins**: las pruebas e2e se ejecutan en local contra el compose (`cd frontend && npx playwright test`).
 
-## 6. El repositorio y el `.env` en el servidor
+### Riesgo: `jenkins` en el grupo `docker`
 
-`/opt/spotit` es de `jenkins` (`desplegar.sh` corre como `jenkins`, que también ejecuta el compose).
+Pertenecer al grupo `docker` equivale a ser **root en la instancia**: quien controle un build puede montar `/` en un contenedor. Es necesario porque el pipeline construye y levanta contenedores. Mitigaciones:
 
-1. **Deploy key** (repo privado): pega en GitHub → *Settings → Deploy keys* la llave pública que imprimió `configurar-ec2.sh` (`sudo cat /var/lib/jenkins/.ssh/spotit_deploy.pub`), **sin** *Allow write access*. La privada nunca sale del servidor.
-2. Clona como `jenkins`:
-   ```sh
-   sudo -u jenkins git clone git@github.com:TU_USUARIO/spotit.git /opt/spotit
-   sudo -u jenkins git -C /opt/spotit switch prod
-   ```
-3. Crea el `.env` de producción a partir de `.env.example` (dueño `jenkins`, permisos `600`):
-   ```sh
-   sudo -u jenkins cp /opt/spotit/.env.example /opt/spotit/.env
-   sudo -u jenkins chmod 600 /opt/spotit/.env
-   sudo -u jenkins nano /opt/spotit/.env
-   ```
-   Valores de producción:
-   ```ini
-   SECRET_KEY=…                       # python3 -c "import secrets; print(secrets.token_urlsafe(50))"
-   DEBUG=False
-   ALLOWED_HOSTS=spotit-xxx.duckdns.org
-   CSRF_TRUSTED_ORIGINS=https://spotit-xxx.duckdns.org
-   AUTH_COOKIE_SECURE=True
-   POSTGRES_PASSWORD=…                # larga y aleatoria; la misma dentro de DATABASE_URL
-   DATABASE_URL=postgres://spotit:…@basedatos:5432/spotit
-   HTTP_BIND=127.0.0.1
-   HTTP_PORT=8081
-   DOMINIO=spotit-xxx.duckdns.org
-   VAPID_PUBLIC_KEY=…                 # ver §8
-   VAPID_PRIVATE_KEY=…
-   VAPID_SUBJECT=mailto:contacto@tu-dominio
-   ```
-4. **Alternativa:** guardar el `.env` como credencial *Secret file* de Jenkins (ID `spotit-env-prod`) y descomentar en el `Jenkinsfile` el bloque `withCredentials`, que lo instala con `install -m 600` antes de desplegar. Por defecto se usa el archivo del servidor.
+- Solo se construyen ramas del repo propio; **nunca** PR de forks (§7, paso 6).
+- Usuario administrador con contraseña fuerte, sin lectura anónima, y Jenkins y sus plugins actualizados.
+- Las credenciales son de solo lectura (GitHub) o están acotadas a un entorno (`.env`).
+- Opcional: limitar el 8080 en el grupo de seguridad a tu IP más los rangos de webhooks de GitHub (lista `hooks` de <https://api.github.com/meta>), o cerrarlo y usar solo `https://jenkins-…`. La rúbrica lista el 8080 como accesible, así que por defecto queda abierto.
 
-## 7. Levantar
+## 8. El `.env` de cada entorno
 
-**Con Compose (recomendado)**, como `jenkins`:
+Se crea en tu equipo a partir de `.env.example` y se sube como credencial *Secret file* (§7). Un archivo por entorno, **con secretos distintos** (`SECRET_KEY`, contraseña de la base y claves VAPID):
 
-```sh
-sudo -u jenkins bash /opt/spotit/infra/ec2/desplegar.sh
+```ini
+# spotit-env-prod (para test: spotit-test-xxx, HTTP_PORT=8082 y los valores de test de §6)
+SECRET_KEY=…                       # python -c "import secrets; print(secrets.token_urlsafe(50))"
+DEBUG=False
+ALLOWED_HOSTS=spotit-xxx.duckdns.org
+CSRF_TRUSTED_ORIGINS=https://spotit-xxx.duckdns.org
+AUTH_COOKIE_SECURE=True
+NUM_PROXIES=2
+WEB_CONCURRENCY=2
+POSTGRES_USER=spotit
+POSTGRES_PASSWORD=…                # larga y aleatoria; la misma dentro de DATABASE_URL
+POSTGRES_DB=spotit
+DATABASE_URL=postgres://spotit:…@basedatos:5432/spotit
+HTTP_BIND=127.0.0.1
+HTTP_PORT=8081
+DOMINIO=spotit-xxx.duckdns.org
+VAPID_PUBLIC_KEY=…
+VAPID_PRIVATE_KEY=…
+VAPID_SUBJECT=mailto:contacto@tu-dominio
+DB_MEM=256m
+BACKEND_MEM=320m
+WORKER_MEM=160m
+FRONTEND_MEM=64m
+DB_SHARED_BUFFERS=64MB
+DB_MAX_CONNECTIONS=30
+VITE_MAPA_CENTRO=…                 # opcional
 ```
 
-Equivale a `git pull` de `prod` + `docker compose -f docker-compose.yml --profile https up -d --build` + esperar a que `backend` y `frontend` estén sanos + `docker image prune -f`. El perfil `https` (Caddy) se activa solo si `DOMINIO` tiene valor. Sale con error si algo falla.
-
-**Con el script manual** (equivalencia didáctica de la clase; no incluye Caddy):
+**Claves VAPID** (un par por entorno; cambiarlas invalida las suscripciones de ese entorno): se generan en tu equipo con el compose local levantado y se pegan en el archivo del entorno:
 
 ```sh
-cd /opt/spotit && sudo -u jenkins bash infra/docker-manual.sh subir     # bajar | estado | limpiar
+docker compose exec backend python manage.py generar_vapid
 ```
 
-Crea las redes (`docker network create`, `--internal` para datos), los volúmenes, las imágenes `spotit-backend:v1.0` y `spotit-frontend:v1.0`, y arranca `db` → (sana) → `backend` (+ `docker network connect --alias api`) → `push-worker` → `frontend`, el único con `-p`. Si lo pruebas en otro puerto (p. ej. `PUERTO=8090`), añade ese origen a `CSRF_TRUSTED_ORIGINS` o el login responderá 403.
+El comando solo imprime las claves; no las guarda. Nunca van al repo ni a las imágenes: llegan al contenedor desde el `.env` al arrancar.
 
-## 8. HTTPS y claves VAPID
+Para cambiar un valor: edita tu copia, actualiza el archivo de la credencial en Jenkins (*Update* → *File*) y vuelve a construir la rama del entorno.
 
-- **HTTPS (obligatorio para la PWA: cámara, GPS, service worker y push):** Caddy pide y renueva solo el certificado de Let's Encrypt para `DOMINIO`. Requisitos: DuckDNS apunta a la IP actual y el grupo de seguridad abre 80 y 443. Los certificados se guardan en el volumen `caddy_data` (no se pierden al redesplegar).
-- **VAPID de producción** (una sola vez; cambiarlas invalida todas las suscripciones):
-  ```sh
-  cd /opt/spotit
-  sudo -u jenkins docker compose -f docker-compose.yml run --rm --no-deps --entrypoint python backend manage.py generar_vapid
-  ```
-  Pega las dos líneas en el `.env` del servidor, añade `VAPID_SUBJECT` y vuelve a desplegar. Nunca en el repo ni en las imágenes (el `.env` llega solo al arrancar).
+## 9. Levantar y comprobar
 
-## 9. Respaldo y restauración
+El despliegue lo hace Jenkins al fusionar un PR en `test` o en `prod`. Orden la primera vez:
 
-**Base de datos** (`pgdata`), desde `/opt/spotit`:
+1. `configurar-ec2.sh` (§4) y DuckDNS apuntando a la IP (§2).
+2. `agregar-sitio.sh` para cada dominio (§5). Hasta el primer despliegue el sitio responde 502.
+3. Jenkins con sus credenciales, el job y el webhook (§7).
+4. PR `develop → test`: al fusionarlo, Jenkins despliega `spotit-test`. Comprueba `https://spotit-test-xxx.duckdns.org`.
+5. PR `test → prod`: despliega `spotit-prod`.
+
+Comprobaciones en el servidor:
 
 ```sh
-sudo -u jenkins docker compose -f docker-compose.yml exec -T db \
-  sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > spotit-$(date +%F).dump
+docker compose ls                                         # spotit-test y spotit-prod en running
+docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'   # solo 127.0.0.1:8081/8082 publicados
+curl -s https://spotit-xxx.duckdns.org/api/health/        # {"status": "ok", …}
+free -m && docker stats --no-stream                       # memoria (§6)
 ```
 
-**Fotos** (`media`):
+En el navegador: candado válido, inicio de sesión, crear un reporte **con foto** (prueba el tamaño de subida y las URL firmadas de las fotos), instalar la PWA y, en un celular, activar los avisos y cambiar el estado del reporte desde el panel (prueba el push detrás del proxy).
+
+**Sin Compose** (didáctico, para local): `infra/docker-manual.sh subir | estado | bajar | limpiar` levanta la misma arquitectura con `docker network create --internal`, `docker run` y `docker network connect --alias`. En la EC2 se usa siempre el compose con `-p`.
+
+## 10. Respaldo y restauración
+
+Desde el servidor (el ejemplo es prod; para test cambia `spotit-prod` por `spotit-test`). Se usan los contenedores por nombre porque el `.env` no se queda en el disco:
 
 ```sh
-docker run --rm -v spotit_media:/datos:ro -v "$PWD":/respaldo alpine \
-  tar czf /respaldo/media-$(date +%F).tar.gz -C /datos .
+# Base de datos
+docker exec spotit-prod-db-1 sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > spotit-prod-$(date +%F).dump
+# Fotos
+docker run --rm -v spotit-prod_media:/datos:ro -v "$PWD":/respaldo alpine \
+  tar czf /respaldo/media-prod-$(date +%F).tar.gz -C /datos .
 ```
 
 Copia los respaldos **fuera de la instancia** (tu equipo con `scp`, o un bucket S3). Restaurar la base:
 
 ```sh
-sudo -u jenkins docker compose -f docker-compose.yml exec -T db \
-  sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < spotit-AAAA-MM-DD.dump
+docker exec -i spotit-prod-db-1 sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < spotit-prod-AAAA-MM-DD.dump
 ```
 
-## 10. Revertir a una versión anterior
+## 11. Revertir a una versión anterior
 
-- **Lo normal (gestión de cambios):** revertir el cambio en `develop` con un PR (`git revert`) y promoverlo `develop → test → main → prod`.
-- **Urgente:** desplegar un commit anterior de `prod` directamente en el servidor:
-  ```sh
-  sudo -u jenkins bash /opt/spotit/infra/ec2/desplegar.sh <commit>
-  ```
-  Si ese despliegue falla, el propio script imprime el comando para volver al commit anterior. Cuidado con las migraciones: si la versión nueva migró la base, restaura el respaldo previo antes de volver a una versión más vieja.
+- **Lo normal (gestión de cambios):** revertir el cambio en `develop` con un PR (`git revert`) y promoverlo `develop → test → prod`. Jenkins despliega la versión corregida.
+- **Urgente:** en Jenkins, abre el último build **correcto** de la rama `prod` y usa *Replay* (o *Rebuild*): vuelve a desplegar ese commit. *(No verificado: comprobar en el primer despliegue que Replay construye el mismo commit y no la punta de la rama.)* Después, corrige con el flujo normal.
+- **Cuidado con las migraciones:** si la versión nueva migró la base, restaura el respaldo previo (§10) antes de volver a una versión más vieja.
 
-## 11. Flujo de ramas
+## 12. Flujo de ramas
 
-`feat/…` → PR a `develop` → `test` → `main` → `prod`. Solo el responsable del proyecto promueve entre ramas; nunca se fusiona ni se hace push directo a `test`, `main` ni `prod`. Jenkins valida cada push; solo `prod` despliega.
+`main` (subida inicial; ya no se toca) → `develop` →PR→ `test` →PR→ `prod`.
 
-## 12. Lista de verificación
+- Las ramas de trabajo (`feat/…`, `fix/…`, `docs/…`) salen de `develop` y vuelven a `develop` con PR.
+- La promoción `develop → test → prod` se hace siempre con PR y solo la hace el responsable del proyecto. Nunca se fusiona ni se hace push directo a `main`, `test` ni `prod`.
+- `main` contiene la base inicial (Fases 1 a 5), fusionada antes de adoptar este flujo. Desde la Fase 6 no recibe merges y no se reescribe.
+- Jenkins valida cada push y cada PR; `test` y `prod` además despliegan su entorno.
 
-- [ ] Instancia Ubuntu creada; llave `.pem`/`.ppk` guardada fuera del repo.
-- [ ] Grupo de seguridad: 22 (tu IP), 8080, 80, 443. Ni 5432 ni 8000.
-- [ ] `configurar-ec2.sh` terminó e imprimió versiones, IP y contraseña de Jenkins; sesión SSH reabierta.
-- [ ] DuckDNS apunta a la IP (elástica o actualizada tras reiniciar el laboratorio).
-- [ ] Jenkins desbloqueado, plugins sugeridos + GitHub Integration, admin con contraseña fuerte, Jenkins URL correcta.
-- [ ] Deploy key de solo lectura en GitHub; repo clonado en `/opt/spotit` como `jenkins`.
-- [ ] `/opt/spotit/.env` con permisos `600`, `DEBUG=False`, dominio, `HTTP_BIND=127.0.0.1`, `HTTP_PORT=8081`, claves VAPID.
-- [ ] Job Multibranch creado; webhook `application/json` con evento *push* entregado (✔ verde en GitHub).
-- [ ] Un push a `develop` corre CI sin desplegar; un push a `prod` despliega.
-- [ ] `https://DOMINIO` abre la app con candado; `/api/health/` responde `ok`.
+## 13. El segundo proyecto en la misma instancia
+
+Requisitos para que conviva con SpotIt (la guía completa llega en la fase siguiente):
+
+- Corre con **Docker Compose** y su propio proyecto por entorno (`docker compose -p <nombre>-test` / `-p <nombre>-prod`), con su propio `Jenkinsfile` y sus credenciales *Secret file*.
+- Publica **un solo puerto y solo en `127.0.0.1`** (8091 prod, 8092 test).
+- Tiene una **ruta de salud** que responde 200.
+- Pone topes de memoria a sus contenedores (presupuesto de ~400 MB entre los dos entornos, §6).
+
+Datos que su responsable debe pasar para publicarlo: subdominios de DuckDNS (prod y test), puerto de cada entorno, ruta de salud, tamaño máximo de subida y si usa WebSockets. Con eso: `agregar-sitio.sh <dominio> <puerto> [tamaño] [ws]`.
+
+## 14. Lista de verificación
+
+- [ ] Instancia Ubuntu 24.04, `t3.small` (o mayor), **30 GB**; llave `.pem`/`.ppk` fuera del repo.
+- [ ] Grupo de seguridad: 22 (tu IP), 80, 443, 8080. Ni 5432, ni 8000, ni 808x.
+- [ ] `configurar-ec2.sh` terminó: versiones, `certbot.timer` activo, swap de 4 GB, IP y contraseña de Jenkins; sesión SSH reabierta.
+- [ ] Subdominios de DuckDNS (de cada integrante) apuntando a la IP.
+- [ ] `agregar-sitio.sh` para cada dominio; `sudo certbot certificates` los lista; `sudo certbot renew --dry-run` sin errores.
+- [ ] Jenkins: plugins sugeridos + GitHub Integration, admin con contraseña fuerte, sin lectura anónima, Jenkins URL correcta, un ejecutor.
+- [ ] Credenciales `github-spotit`, `spotit-env-test` y `spotit-env-prod`.
+- [ ] Job Multibranch con el filtro `develop test prod PR-*` y sin PR de forks; webhook (push + pull request) entregado (✔ verde en GitHub).
+- [ ] Un push a `develop` corre CI sin desplegar; fusionar en `test` despliega `spotit-test`; fusionar en `prod` despliega `spotit-prod`.
+- [ ] `https://` de cada entorno abre la app con candado; `/api/health/` responde `ok`; foto subida y visible; aviso push recibido en un celular.
+- [ ] `docker ps` solo muestra puertos en `127.0.0.1`; `free -m` y `docker stats` dentro del presupuesto.
 - [ ] Respaldo de `pgdata` y `media` probado y copiado fuera de la instancia.

@@ -2,7 +2,7 @@ import { request, type FullConfig } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
-import { ADMIN_EMAIL, estadoAdminPath, estadoPath, PASSWORD } from './fixtures'
+import { ADMIN_EMAIL, estadoAdminPath, estadoPath, IGNORAR_HTTPS, PASSWORD } from './fixtures'
 
 /**
  * Cuenta de administrador para las pruebas del panel. Solo se crea desde el servidor
@@ -33,7 +33,7 @@ export default async function globalSetup(config: FullConfig) {
   fs.mkdirSync('e2e/.auth', { recursive: true })
   for (const project of config.projects) {
     const baseURL = project.use.baseURL!
-    const api = await request.newContext({ baseURL })
+    const api = await request.newContext({ baseURL, ignoreHTTPSErrors: IGNORAR_HTTPS })
     const salud = await api.get('/api/health/')
     if (!salud.ok()) {
       throw new Error(`El backend no responde en ${baseURL}. Levanta el compose antes de las pruebas.`)
@@ -51,7 +51,7 @@ export default async function globalSetup(config: FullConfig) {
 
   const adminPassword = prepararAdmin()
   for (const project of config.projects) {
-    const api = await request.newContext({ baseURL: project.use.baseURL! })
+    const api = await request.newContext({ baseURL: project.use.baseURL!, ignoreHTTPSErrors: IGNORAR_HTTPS })
     const res = await api.post('/api/auth/login/', {
       data: { email: ADMIN_EMAIL, password: adminPassword },
     })
