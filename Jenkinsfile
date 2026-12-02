@@ -102,9 +102,11 @@ EOF
             steps {
                 // --maxWorkers=2: con un worker por núcleo, en instancias pequeñas algunos no
                 // arrancan a tiempo («Timeout waiting for worker») y vitest se salta archivos.
+                // Se monta el repo completo (no solo frontend/): una prueba lee la lista de iconos
+                // compartida con el backend (backend/reports/iconos_categorias.json).
                 sh '''
                     docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e CI=true \
-                        -v "$PWD/frontend:/app" -w /app node:22-slim \
+                        -v "$PWD:/repo" -w /repo/frontend node:22-slim \
                         sh -c 'npm ci --no-audit --no-fund && npx oxlint && npm run typecheck && npx vitest run --maxWorkers=2'
                 '''
             }

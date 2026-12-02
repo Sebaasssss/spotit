@@ -8,6 +8,7 @@ import {
   type Categoria,
 } from '../api/reportes'
 import { useAuth } from '../auth/context'
+import { esAdministrador } from '../auth/session'
 import { FormAlert } from '../components/form/fields'
 import { AlertIcon, CloudOffIcon, PhoneIcon, Spinner } from '../components/Icons'
 import { PageHeader } from '../components/PageHeader'
@@ -170,7 +171,7 @@ export function NewReport() {
     }
   }
 
-  if (user?.rol === 'administrador') {
+  if (esAdministrador(user)) {
     return (
       <div className="page">
         <PageHeader title="Nuevo reporte" back={{ to: '/', label: 'Inicio' }} />

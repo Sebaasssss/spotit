@@ -223,7 +223,9 @@ class OrdenTests(VotoTestCase):
         recientes = self.client.get("/api/reportes/?orden=recientes").json()["results"]
 
         self.assertEqual([r["id"] for r in por_defecto], [nuevo.pk, self.de_ana.pk])
-        self.assertEqual(por_defecto, recientes)
+        # Solo el orden: las URL de las fotos van firmadas con la hora y cambian de un segundo
+        # a otro, así que comparar las respuestas completas fallaba a veces.
+        self.assertEqual([r["id"] for r in por_defecto], [r["id"] for r in recientes])
 
     def test_mios_tambien_ordena(self):
         uno = self.reporte(self.ana)

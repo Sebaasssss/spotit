@@ -829,3 +829,27 @@ body:has(.toast) {
     animation-duration: 2.4s;
   }
 }
+
+/* --- Cuenta: cambiar contraseña ------------------------------------------- */
+
+.home__contrasena {
+  justify-self: start;
+  margin-top: -12px;
+}
+
+.contrasena-lista {
+  display: grid;
+  gap: 6px;
+  padding: 16px;
+  border: 2px solid var(--ok);
+  border-radius: var(--radius-sm);
+  background: var(--ok-tint);
+}
+
+.contrasena-lista__titulo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ok);
+  font-weight: 700;
+}
