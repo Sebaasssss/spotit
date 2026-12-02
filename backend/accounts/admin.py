@@ -1,15 +1,8 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
-from django.contrib.auth.forms import BaseUserCreationForm
 from django.contrib.auth.forms import UserChangeForm as BaseUserChangeForm
 
-from .models import User
-
-
-class UserCreationForm(BaseUserCreationForm):
-    class Meta:
-        model = User
-        fields = ("email", "nombre", "rol")
+from .models import EventoUsuario, User
 
 
 class UserChangeForm(BaseUserChangeForm):
@@ -20,32 +13,49 @@ class UserChangeForm(BaseUserChangeForm):
 
 @admin.register(User)
 class UserAdmin(BaseUserAdmin):
-    """Los administradores se crean aquí o con `createsuperuser`, nunca por la API."""
+    """Consulta de cuentas para superadmins (solo ellos entran al admin de Django).
+
+    Crear administradores, cambiar roles y activar o desactivar cuentas se hace en el panel de
+    la app (/admin-panel/usuarios), que aplica las reglas (nunca sin superadmin, nadie se cambia
+    a sí mismo) y deja la bitácora. Aquí esos campos son de solo lectura, no se crean cuentas y
+    no se borran.
+    """
 
     form = UserChangeForm
-    add_form = UserCreationForm
 
-    list_display = ("email", "nombre", "rol", "is_active", "is_staff", "date_joined")
-    list_filter = ("rol", "is_active", "is_staff")
+    list_display = ("email", "nombre", "rol", "is_active", "date_joined")
+    list_filter = ("rol", "is_active")
     search_fields = ("email", "nombre")
     ordering = ("-date_joined",)
-    readonly_fields = ("date_joined", "last_login")
+    readonly_fields = ("rol", "is_active", "date_joined", "last_login", "sesiones_version")
 
     fieldsets = (
         (None, {"fields": ("email", "password")}),
-        ("Perfil", {"fields": ("nombre", "rol")}),
-        (
-            "Permisos",
-            {"fields": ("is_active", "is_staff", "is_superuser", "groups", "user_permissions")},
-        ),
-        ("Fechas", {"fields": ("last_login", "date_joined")}),
+        ("Perfil", {"fields": ("nombre", "rol", "is_active")}),
+        ("Fechas", {"fields": ("last_login", "date_joined", "sesiones_version")}),
     )
-    add_fieldsets = (
-        (
-            None,
-            {
-                "classes": ("wide",),
-                "fields": ("email", "nombre", "rol", "password1", "password2"),
-            },
-        ),
-    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(EventoUsuario)
+class EventoUsuarioAdmin(admin.ModelAdmin):
+    """Bitácora de solo lectura: ni se crea, ni se edita, ni se borra desde aquí."""
+
+    list_display = ("creado", "usuario", "accion", "antes", "despues", "actor")
+    list_filter = ("accion",)
+    search_fields = ("usuario__email", "actor__email")
+    readonly_fields = ("creado", "usuario", "accion", "antes", "despues", "actor")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

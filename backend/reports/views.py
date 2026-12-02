@@ -10,7 +10,7 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from accounts.models import Rol
+from accounts.models import ROLES_ADMIN
 from accounts.permissions import IsCiudadano
 
 from .idempotencia import LimiteDeReportes, leer_clave, reporte_existente
@@ -137,7 +137,7 @@ class ReporteViewSet(
     def _visibles(self, queryset):
         """Un reporte oculto solo lo ven su autor y los administradores."""
         user = self.request.user
-        if getattr(user, "rol", None) == Rol.ADMINISTRADOR:
+        if getattr(user, "rol", None) in ROLES_ADMIN:
             return queryset
         return queryset.filter(Q(oculto=False) | Q(autor=user))
 
