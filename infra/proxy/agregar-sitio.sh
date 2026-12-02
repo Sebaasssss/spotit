@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Publica un proyecto de la EC2 por HTTPS: crea su bloque `server` en el nginx del host, que
-# reenvía a 127.0.0.1:<puerto>, y pide su certificado a Let's Encrypt con certbot.
+# reenvía a 127.0.0.1:<puerto>, y añade el dominio al certificado compartido de Let's Encrypt.
 #
 # Un sitio por dominio (un subdominio de DuckDNS por proyecto y entorno). Todos los
-# proyectos de la instancia comparten este mismo nginx: es la única configuración HTTPS.
+# proyectos comparten este mismo nginx y UN SOLO certificado con todos los dominios: es la
+# única configuración HTTPS (ver certificado.sh). Para sacar un dominio: quitar-sitio.sh.
 # Requiere haber corrido antes infra/ec2/configurar-ec2.sh (instala nginx y certbot).
 #
 # Uso:
@@ -19,13 +20,15 @@
 # Variables:
 #   CERTBOT_EMAIL  correo para los avisos de caducidad de Let's Encrypt (obligatoria con certbot)
 #   SIN_CERTBOT=1  solo HTTP, sin certificado (para probar el bloque antes de tener el DNS)
-#   FORZAR=1       pide el certificado aunque el dominio no resuelva a la IP de esta instancia
+#   FORZAR=1       pide el certificado aunque algún dominio no resuelva a esta instancia
+#   CERT_NOMBRE    nombre del certificado compartido (por defecto "equipo")
 #
-# Es idempotente: volver a correrlo regenera el bloque y vuelve a instalar el certificado que
-# ya existe (no pide uno nuevo hasta que esté por caducar). La renovación la hace sola el
-# timer de certbot (systemctl list-timers certbot.timer).
+# Es idempotente: volver a correrlo regenera el bloque y vuelve a instalar el certificado
+# (no pide uno nuevo si la lista de dominios no cambió y sigue vigente). La renovación la
+# hace sola el timer de certbot (systemctl list-timers certbot.timer).
 set -euo pipefail
 
+DIR_PROXY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONF_GLOBAL=/etc/nginx/conf.d/spotit-proxy.conf
 
 fallar() {
@@ -35,7 +38,7 @@ fallar() {
 info() { printf '\n==> %s\n' "$*"; }
 
 uso() {
-	sed -n '9,17p' "$0" | sed 's/^# \{0,1\}//' >&2
+	sed -n '10,18p' "$0" | sed 's/^# \{0,1\}//' >&2
 	exit 2
 }
 
@@ -79,14 +82,8 @@ server {
 EOF
 }
 
-ip_publica() {
-	# Servicio de metadatos de la instancia (IMDSv2, el que exigen las AMI nuevas).
-	local token
-	token="$(curl -fsS -m 3 -X PUT http://169.254.169.254/latest/api/token \
-		-H 'X-aws-ec2-metadata-token-ttl-seconds: 60' 2>/dev/null || true)"
-	curl -fsS -m 3 -H "X-aws-ec2-metadata-token: $token" \
-		http://169.254.169.254/latest/meta-data/public-ipv4 2>/dev/null || true
-}
+# shellcheck source=infra/proxy/certificado.sh
+. "$DIR_PROXY/certificado.sh"
 
 # --- Argumentos ---
 imprimir=false
@@ -158,25 +155,19 @@ if [ -n "${SIN_CERTBOT:-}" ]; then
 	exit 0
 fi
 
-# --- Certificado ---
-# Let's Encrypt limita los intentos fallidos (5 por hora y dominio): si el DNS aún no apunta
-# aquí, mejor detenerse antes que gastar intentos.
-info "Comprobando que $DOMINIO apunta a esta instancia"
-ip="$(ip_publica)"
-resuelve="$(getent ahostsv4 "$DOMINIO" | awk 'NR==1 {print $1}' || true)"
-echo "IP pública: ${ip:-desconocida}   $DOMINIO resuelve a: ${resuelve:-nada}"
-if [ -z "${FORZAR:-}" ] && { [ -z "$ip" ] || [ "$ip" != "$resuelve" ]; }; then
-	fallar "$DOMINIO no apunta a esta instancia. Actualiza DuckDNS y espera un minuto (o FORZAR=1)."
-fi
+# --- Certificado compartido: los dominios que ya tenía más este ---
+dominios=()
+while IFS= read -r d; do
+	[ "$d" = "$DOMINIO" ] || dominios+=("$d")
+done < <(dominios_del_certificado)
+dominios+=("$DOMINIO")
 
-info "Certificado de Let's Encrypt (certbot --nginx)"
-# --keep-until-expiring: si ya hay certificado vigente, solo lo vuelve a instalar en el bloque
-# recién generado. --redirect: http → https.
-certbot --nginx -d "$DOMINIO" \
-	--non-interactive --agree-tos -m "$CERTBOT_EMAIL" \
-	--redirect --keep-until-expiring
-nginx -t
-systemctl reload nginx
+info "Comprobando el DNS de los ${#dominios[@]} dominios del certificado $CERT_NOMBRE"
+comprobar_dns "${dominios[@]}"
+
+info "Certificado compartido $CERT_NOMBRE (certbot --nginx)"
+emitir_certificado "${dominios[@]}"
 
 info "Listo: https://$DOMINIO"
+echo "Dominios del certificado $CERT_NOMBRE: ${dominios[*]}"
 echo "Comprueba: curl -sI https://$DOMINIO | head -n 1"
