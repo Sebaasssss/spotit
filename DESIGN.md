@@ -750,7 +750,7 @@ Cada cambio del reporte, lo más reciente arriba, como lista ordenada sobre el p
 - **Seguimiento (ciudadano):** misma línea, al final del detalle, con título "Seguimiento". Nunca dice quién hizo el cambio ni el motivo interno; la nota pública va sin etiqueta.
 
 ### Panel: marco y conmutador
-Franja verde con "Inicio", display "Panel" y, debajo (a 16 px), el conmutador **Resumen | Reportes**: la misma caja del conmutador Mapa | Lista (superficie, trazo interior de 2 px línea fuerte, segmentos de 44 px a 8 px de esquina, 650 tinta suave), con icono de 20 px en ambos segmentos (gráfica y lista). Son enlaces de navegación, no botones: la sección actual se marca con `aria-current="page"` y se pinta verde plano con tinta de plano. El conmutador no aparece en el detalle, que en su lugar lleva el enlace "← Reportes" (verde plano 650, subrayado de 2 px, 44 px) de vuelta a la lista con sus filtros.
+Franja verde con "Inicio", display "Panel" y, debajo (a 16 px), el conmutador **Resumen | Reportes**: la misma caja del conmutador Mapa | Lista (superficie, trazo interior de 2 px línea fuerte, segmentos de 44 px a 8 px de esquina, 650 tinta suave), con icono de 20 px en ambos segmentos (gráfica y lista). Son enlaces de navegación, no botones: la sección actual se marca con `aria-current="page"` y se pinta verde plano con tinta de plano. El **superadministrador** ve además **Categorías** (etiqueta) y **Usuarios** (dos personas); en móvil, con cuatro segmentos, el conmutador ocupa todo el ancho en una rejilla de columnas iguales y cada segmento pone el icono sobre el texto (56 px de alto, 0.875rem), para que quepa sin desplazarse. El conmutador no aparece en el detalle, que en su lugar lleva el enlace "← Reportes" (verde plano 650, subrayado de 2 px, 44 px) de vuelta a la lista con sus filtros.
 
 ### Resumen del panel
 Conteos que se leen como barra y tabla, nunca como tarjetas de métricas.
@@ -827,6 +827,33 @@ El aviso push que se ve en la pantalla de bloqueo. Sobrio: dice que algo cambió
 - **Agrupación:** una etiqueta por reporte (`reporte-<id>`) con `renotify`: los avisos del mismo reporte se juntan y el nuevo vuelve a sonar.
 - **Al tocarlo:** abre el reporte en SpotIt; solo rutas propias (si no, Mis reportes).
 - Solo para el autor y nunca por un cambio que hizo él mismo.
+
+### Catálogo de categorías (superadmin)
+Todo se hace desde la lista, sin pantallas intermedias.
+- **Barra:** cabecera "Categorías" con el conteo y, a la derecha, el botón primario "Nueva categoría" (más, 52 px). Debajo, la línea de resultado (`role="status"`): caja de 2 px verde plano sobre verde aviso, 600, que dice qué pasó ("Se creó «…».", "«…» ya no aparece en el formulario. Sus reportes la conservan."); vacía, no ocupa lugar.
+- **Fila:** sobre el papel, líneas de 1 px, 14 px de alto de padding. Icono de la categoría de 22 px en círculo verde aviso de 44 px, nombre en 700 y, debajo, la cápsula "Activa" (check de 14 px, verde hecho sobre verde hecho claro, borde de 2 px) o "Inactiva" (borde línea fuerte, tinta suave) y "N reportes". Inactiva: nombre en tinta suave y el círculo del icono pasa a trazo de 2 px sin relleno.
+- **Acciones de la fila:** botones de 44 px (secundario: "Editar" con lápiz, "Desactivar" / "Activar"; peligro: "Borrar" con papelera, solo si no tiene reportes). Su nombre accesible incluye la categoría ("Desactivar Alumbrado"). En móvil van debajo, a todo el ancho de la fila y con salto de línea; desde 760 px, a la derecha.
+- **Formulario (diálogo):** "Nueva categoría" o "Editar «…»": nombre, **selector de icono** y "Orden en la lista" (con la ayuda "Las de número menor aparecen primero en el formulario."). Al editar, una nota dice el identificador y que no cambia. Primario a lo ancho ("Crear categoría" / "Guardar cambios") y "Cancelar" como enlace.
+- **Estados:** carga con tres filas esqueleto; error con aviso y "Reintentar"; vacío "Aún no hay categorías".
+
+### Selector de icono
+Radios reales (teclado con flechas y lector de pantalla) con muestra visual: rejilla `auto-fill` de 92 px mínimo, cada opción de 76 px de alto con borde de 2 px línea fuerte, el icono de 24 px en verde plano y el nombre en 0.8125rem 600. **Elegida:** borde y trazo interior verde plano sobre verde aviso. Foco: contorno de 3 px en tinta. La lista sale de la API (una sola fuente de verdad con el backend).
+
+### Usuarios (superadmin)
+- **Barra:** "Usuarios" con el conteo y el primario "Nuevo administrador". Debajo, búsqueda (`role="search"`, "Nombre o email" y "Buscar") y dos selects con etiqueta visible, "Rol" y "Estado"; en escritorio, en una fila (2 : 1 : 1).
+- **Fila:** nombre en 700 como enlace al detalle (subrayado línea fuerte de 2 px; hover verde hondo con subrayado ámbar), email en tinta suave y metadatos de 0.875rem: cápsula "Tu cuenta" en la propia, "Desactivada" si aplica y "Desde 1 dic 2026".
+- **Acciones de la fila:** el **rol se cambia con un select de 44 px** (190 px mínimo, etiqueta oculta "Rol de …"), sin abrir nada más; en la propia fila está deshabilitado (papel, tinta suave) y se explica a los lectores de pantalla. "Desactivar" en botón de peligro y "Activar" en secundario; la propia fila no los tiene.
+- **Nuevo administrador (diálogo):** una nota dice qué podrá hacer y que la contraseña se la pasas en persona; nombre, email y "Contraseña inicial" con la lista de requisitos del registro.
+- **Paginación y estados:** los del panel (25 por página, "Anterior" / "Siguiente"); vacío "Nadie coincide" con "Quitar filtros".
+
+### Detalle de usuario y bitácora
+Enlace "← Usuarios", nombre en 1.5rem 800 y la lista de datos (email, rol, estado, registro, último acceso). **Bitácora:** línea de tiempo con filete izquierdo de 2 px línea y un punto de 10 px verde plano por evento; qué pasó en 650 ("Rol: Administrador → Ciudadano") y, debajo en small tinta suave, fecha y hora y "por …". Termina con la nota "La bitácora no se puede editar ni borrar."
+
+### Diálogo de confirmación
+El del diálogo de salida (`.dialogo`, `<dialog>` modal nativo): título en pregunta con el nombre de lo afectado ("¿Desactivar la cuenta de …?"), texto que dice **exactamente qué pasa** y si se puede deshacer, botón que nombra la acción ("Desactivar cuenta", "Cambiar a Ciudadano", "Borrar"), en rojo (peligro) si destruye o quita acceso, y "Cancelar" como enlace. **El foco cae en "Cancelar"** al abrir: un Enter accidental no confirma. Escape cancela salvo mientras guarda (botón con spinner y "Guardando…"); un error se muestra dentro, en rojo 650, sin cerrar.
+
+### Cambiar contraseña
+Enlace "Cambiar contraseña" (llave de 18 px) bajo los datos de la cuenta en la portada, para todos los roles. Pantalla interna con "Inicio" de regreso: aviso informativo previo ("Al cambiarla se cerrará tu sesión en tus otros dispositivos… En este sigues dentro."), "Contraseña actual" y "Contraseña nueva" con mostrar/ocultar y la lista de requisitos, y el primario "Cambiar contraseña". **Hecho:** caja de 2 px verde hecho sobre verde hecho claro con check de 22 px, "Contraseña cambiada" en 700 y "Cerramos tu sesión en tus otros dispositivos. Aquí sigues dentro." Sin red, el aviso de conexión.
 
 ## Do's and Don'ts
 
