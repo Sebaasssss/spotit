@@ -87,6 +87,9 @@ export type NuevoReporte = {
   longitud: number
   precision_m: number | null
   origen_ubicacion: OrigenUbicacion
+  /** Cuándo se guardó en el teléfono (ISO). Con él, el servidor acepta una categoría que se
+   * desactivó mientras el reporte esperaba en la cola sin conexión. */
+  creado_en?: string
 }
 
 export const DESCRIPCION_MIN = 10
@@ -143,6 +146,7 @@ function aFormData(datos: NuevoReporte): FormData {
   form.append('longitud', datos.longitud.toFixed(7))
   if (datos.precision_m != null) form.append('precision_m', String(Math.round(datos.precision_m)))
   form.append('origen_ubicacion', datos.origen_ubicacion)
+  if (datos.creado_en) form.append('creado_en', datos.creado_en)
   return form
 }
 
