@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useAuth } from '../auth/context'
+import { esAdministrador, esSuperadmin, ROL_LABEL } from '../auth/session'
 import { BackendStatus } from '../components/BackendStatus'
 import { Link } from 'react-router'
 import {
@@ -18,7 +19,6 @@ import { sincronizador } from '../offline/sincronizador'
 import { useCola } from '../offline/useCola'
 import { AjusteAvisos } from '../components/avisos/AjusteAvisos'
 
-const ROLE_LABEL = { ciudadano: 'Ciudadano', administrador: 'Administrador' } as const
 
 export function Home() {
   const { user, offline, logout } = useAuth()
@@ -71,7 +71,7 @@ export function Home() {
         </div>
         <div className="home__greeting">
           <h1>Hola, {firstName}</h1>
-          <p className="home__role">{ROLE_LABEL[user.rol]}</p>
+          <p className="home__role">{ROL_LABEL[user.rol]}</p>
         </div>
       </header>
 
@@ -92,14 +92,18 @@ export function Home() {
               <ChevronRightIcon size={22} className="action__chevron" />
             </Link>
           )}
-          {user.rol === 'administrador' && (
+          {esAdministrador(user) && (
             <Link to="/admin-panel" className="action action--primary">
               <span className="action__icon">
                 <ListIcon size={26} />
               </span>
               <span className="action__text">
                 <span className="action__title">Panel de reportes</span>
-                <span className="action__desc">Cambia estados, deja notas y modera.</span>
+                <span className="action__desc">
+                  {esSuperadmin(user)
+                    ? 'Estados y notas, categorías y usuarios.'
+                    : 'Cambia estados, deja notas y modera.'}
+                </span>
               </span>
               <ChevronRightIcon size={22} className="action__chevron" />
             </Link>
@@ -141,7 +145,7 @@ export function Home() {
 
         {/* Sin red el aviso de arriba ya lo explica; no repetirlo en rojo. */}
         {/* Diagnóstico técnico: solo en desarrollo o para administradores. */}
-        {!showOffline && (import.meta.env.DEV || user.rol === 'administrador') && <BackendStatus />}
+        {!showOffline && (import.meta.env.DEV || esAdministrador(user)) && <BackendStatus />}
       </main>
 
       <DialogoSalir

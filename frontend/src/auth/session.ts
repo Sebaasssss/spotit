@@ -16,7 +16,25 @@ import {
 } from '../api/client'
 import { olvidarCacheApi, prepararCacheParaUsuario } from '../offline/cacheApi'
 
-export type Rol = 'ciudadano' | 'administrador'
+export type Rol = 'ciudadano' | 'administrador' | 'superadmin'
+
+const ROLES: readonly Rol[] = ['ciudadano', 'administrador', 'superadmin']
+
+/** Acceso al panel: administrador o superadmin (el superadmin puede todo lo del administrador). */
+export function esAdministrador(user: Pick<User, 'rol'> | null | undefined): boolean {
+  return user?.rol === 'administrador' || user?.rol === 'superadmin'
+}
+
+/** Catálogo de categorías y gestión de usuarios. */
+export function esSuperadmin(user: Pick<User, 'rol'> | null | undefined): boolean {
+  return user?.rol === 'superadmin'
+}
+
+export const ROL_LABEL: Record<Rol, string> = {
+  ciudadano: 'Ciudadano',
+  administrador: 'Administrador',
+  superadmin: 'Superadministrador',
+}
 
 export type User = {
   id: number
@@ -39,7 +57,7 @@ function isUser(value: unknown): value is User {
     typeof u.id === 'number' &&
     typeof u.email === 'string' &&
     typeof u.nombre === 'string' &&
-    (u.rol === 'ciudadano' || u.rol === 'administrador')
+    ROLES.includes(u.rol as Rol)
   )
 }
 
@@ -121,6 +139,20 @@ export async function register(data: {
   const session = await apiFetch<SessionPayload>('/api/auth/register/', postJson(data), {
     auth: false,
   })
+  await applySession(session)
+  return session.user
+}
+
+/**
+ * Cambia la contraseña propia. El servidor cierra las demás sesiones y entrega un refresh
+ * nuevo (cookie) y un access nuevo para esta: se aplican como en un login. Con el candado de
+ * la renovación, para que una renovación en curso no pise la cookie nueva.
+ */
+export async function cambiarContrasena(actual: string, nueva: string): Promise<User> {
+  await inflight?.catch(() => undefined)
+  const session = await withRefreshLock(() =>
+    apiFetch<SessionPayload>('/api/me/contrasena/', postJson({ actual, nueva })),
+  )
   await applySession(session)
   return session.user
 }

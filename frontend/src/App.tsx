@@ -1,6 +1,6 @@
 import { createBrowserRouter, Navigate, RouterProvider } from 'react-router'
 import { AuthProvider } from './auth/AuthContext'
-import { PublicOnly, RequireAdmin, RequireAuth, Splash } from './auth/guards'
+import { PublicOnly, RequireAdmin, RequireAuth, RequireSuperadmin, Splash } from './auth/guards'
 import { ColaGlobal } from './components/offline/ColaGlobal'
 import { UpdatePrompt } from './components/UpdatePrompt'
 import { Home } from './routes/Home'
@@ -63,6 +63,30 @@ const router = createBrowserRouter([
                 lazy: async () => ({
                   Component: (await import('./routes/admin/AdminReporte')).AdminReporte,
                 }),
+              },
+              // Catálogo y usuarios: solo superadmin (un administrador vuelve al panel).
+              {
+                element: <RequireSuperadmin />,
+                children: [
+                  {
+                    path: 'categorias',
+                    lazy: async () => ({
+                      Component: (await import('./routes/admin/AdminCategorias')).AdminCategorias,
+                    }),
+                  },
+                  {
+                    path: 'usuarios',
+                    lazy: async () => ({
+                      Component: (await import('./routes/admin/AdminUsuarios')).AdminUsuarios,
+                    }),
+                  },
+                  {
+                    path: 'usuarios/:id',
+                    lazy: async () => ({
+                      Component: (await import('./routes/admin/AdminUsuario')).AdminUsuario,
+                    }),
+                  },
+                ],
               },
             ],
           },

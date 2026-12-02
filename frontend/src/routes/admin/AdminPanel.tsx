@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { fetchResumen, type Resumen } from '../../api/admin'
 import type { EstadoReporte } from '../../api/reportes'
+import { useAuth } from '../../auth/context'
+import { esSuperadmin } from '../../auth/session'
 import { FormAlert } from '../../components/form/fields'
 import {
   CategoriaIcon,
@@ -11,6 +13,8 @@ import {
   EyeOffIcon,
   ListIcon,
   RefreshIcon,
+  TagIcon,
+  UsersIcon,
   VoteIcon,
 } from '../../components/Icons'
 import { PageHeader } from '../../components/PageHeader'
@@ -19,10 +23,13 @@ import '../../map.css'
 import './admin.css'
 import { mensajeError } from './errores'
 
-/** Marco del panel: franja, título y conmutador Resumen | Reportes. */
+/** Marco del panel: franja, título y conmutador de secciones. El superadmin además ve
+ * Categorías y Usuarios (la API se los niega a cualquier otro rol). */
 export function AdminPanel() {
   const { pathname } = useLocation()
-  const enDetalle = /^\/admin-panel\/reportes\/\d+/.test(pathname)
+  const { user } = useAuth()
+  const superadmin = esSuperadmin(user)
+  const enDetalle = /^\/admin-panel\/(reportes|usuarios)\/\d+/.test(pathname)
   return (
     <div className="page admin">
       <PageHeader title="Panel" back={{ to: '/', label: 'Inicio' }} />
@@ -37,6 +44,18 @@ export function AdminPanel() {
               <ListIcon size={20} />
               Reportes
             </NavLink>
+            {superadmin && (
+              <>
+                <NavLink to="/admin-panel/categorias" className="mapa__view admin__tab">
+                  <TagIcon size={20} />
+                  Categorías
+                </NavLink>
+                <NavLink to="/admin-panel/usuarios" className="mapa__view admin__tab">
+                  <UsersIcon size={20} />
+                  Usuarios
+                </NavLink>
+              </>
+            )}
           </div>
         </nav>
       )}
