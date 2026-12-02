@@ -19,6 +19,7 @@ from .cookies import (
 )
 from .rotation import cerrar_gracia, registrar_rotacion, reuse_within_grace
 from .serializers import LoginSerializer, RegisterSerializer, UserSerializer
+from .sesiones import refresh_para, token_anterior_al_corte
 
 NO_STORE = {"Cache-Control": "no-store"}
 SESION_INVALIDA = "La sesión expiró o no es válida. Inicia sesión de nuevo."
@@ -58,7 +59,7 @@ class RegisterView(_PublicAuthView):
         serializer = RegisterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
-        return _session_response(user, RefreshToken.for_user(user), status.HTTP_201_CREATED)
+        return _session_response(user, refresh_para(user), status.HTTP_201_CREATED)
 
 
 class LoginView(_PublicAuthView):
@@ -70,7 +71,7 @@ class LoginView(_PublicAuthView):
         serializer.is_valid(raise_exception=True)
         user = serializer.validated_data["user"]
         update_last_login(None, user)
-        return _session_response(user, RefreshToken.for_user(user))
+        return _session_response(user, refresh_para(user))
 
 
 class RefreshView(_PublicAuthView):
@@ -97,6 +98,8 @@ class RefreshView(_PublicAuthView):
         user = get_user_model().objects.filter(pk=user_id, is_active=True).first()
         if user is None:
             return self._unauthorized(SESION_INVALIDA, auditoria.USUARIO_INACTIVO, raw)
+        if token_anterior_al_corte(user, auditoria.payload_sin_verificar(raw) or {}):
+            return self._unauthorized(SESION_INVALIDA, auditoria.SESIONES_CERRADAS, raw)
 
         # Otra renovación simultánea del mismo token cuenta como reintento: nunca dos válidos.
         motivo = registrar_rotacion(raw, data["refresh"])
