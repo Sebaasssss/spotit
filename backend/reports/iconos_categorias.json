@@ -1,0 +1,11 @@
+[
+  { "clave": "bache", "nombre": "Bache" },
+  { "clave": "alumbrado", "nombre": "Alumbrado" },
+  { "clave": "agua", "nombre": "Agua" },
+  { "clave": "basura", "nombre": "Basura" },
+  { "clave": "areas-verdes", "nombre": "Áreas verdes" },
+  { "clave": "banqueta", "nombre": "Banqueta" },
+  { "clave": "senal", "nombre": "Señal" },
+  { "clave": "edificio", "nombre": "Edificio" },
+  { "clave": "otro", "nombre": "Otro" }
+]
