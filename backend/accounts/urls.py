@@ -13,5 +13,6 @@ urlpatterns = [
     path("auth/refresh/", views.RefreshView.as_view(), name="auth-refresh"),
     path("auth/logout/", views.LogoutView.as_view(), name="auth-logout"),
     path("me/", views.MeView.as_view(), name="me"),
+    path("me/contrasena/", views.CambiarContrasenaView.as_view(), name="me-contrasena"),
     *router.urls,
 ]

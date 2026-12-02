@@ -10,7 +10,8 @@ from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
-from . import auditoria
+from . import auditoria, gestion
+from .admin_serializers import CambiarContrasenaSerializer
 from .cookies import (
     clear_refresh_cookie,
     enforce_same_origin,
@@ -133,6 +134,28 @@ class LogoutView(_PublicAuthView):
         response = Response(status=status.HTTP_204_NO_CONTENT, headers=NO_STORE)
         clear_refresh_cookie(response)
         return response
+
+
+class CambiarContrasenaView(APIView):
+    """Cambia la contraseña propia con la actual y la nueva. Cierra las demás sesiones y deja
+    abierta esta con un refresh nuevo (cookie) y un access nuevo."""
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth"
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        enforce_same_origin(request)  # escribe la cookie del refresh
+
+    def post(self, request):
+        serializer = CambiarContrasenaSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        raw = get_refresh_cookie(request)
+        if raw:
+            cerrar_gracia(raw)
+        gestion.cambiar_contrasena(request.user, serializer.validated_data["nueva"])
+        return _session_response(request.user, refresh_para(request.user))
 
 
 class MeView(APIView):

@@ -5,6 +5,7 @@ import { BackendStatus } from '../components/BackendStatus'
 import { Link } from 'react-router'
 import {
   ChevronRightIcon,
+  KeyIcon,
   ListIcon,
   LogOutIcon,
   MapIcon,
@@ -140,6 +141,10 @@ export function Home() {
             <dd>{user.nombre}</dd>
           </div>
         </dl>
+        <Link to="/cuenta/contrasena" className="link-button home__contrasena">
+          <KeyIcon size={18} />
+          Cambiar contraseña
+        </Link>
 
         {user.rol === 'ciudadano' && <AjusteAvisos />}
 

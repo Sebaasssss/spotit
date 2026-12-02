@@ -21,6 +21,11 @@ const router = createBrowserRouter([
     children: [
       { path: '/', element: <Home /> },
       { path: '/reportes', element: <MyReports /> },
+      {
+        path: '/cuenta/contrasena',
+        lazy: async () => ({ Component: (await import('./routes/CambiarContrasena')).CambiarContrasena }),
+        HydrateFallback: Splash,
+      },
       // Las pantallas con mapa (Leaflet) se cargan aparte para que el inicio siga ligero.
       {
         path: '/reportes/nuevo',
