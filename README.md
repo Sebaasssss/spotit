@@ -4,6 +4,7 @@ PWA para reportar incidencias en un campus o colonia (baches, luminarias, fugas�
 
 - **Despliegue en AWS (EC2 + Docker + Jenkins):** [docs/despliegue.md](docs/despliegue.md)
 - **Gestión del proceso (Scrum, ITIL/ISO 20000, ISO 27001/NIST, PCI DSS):** [docs/gestion-del-proceso.md](docs/gestion-del-proceso.md)
+- **Segundo proyecto del equipo en la misma instancia (guía, plantillas y formulario):** [infra/segundo-proyecto/GUIA.md](infra/segundo-proyecto/GUIA.md)
 
 ## Requisitos
 

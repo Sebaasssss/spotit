@@ -12,6 +12,8 @@ Archivos:
 | [`infra/ec2/desplegar.sh`](../infra/ec2/desplegar.sh) | Levanta un entorno (`test` o `prod`) con su propio `docker compose -p`, espera a que esté sano y comprueba `/api/health/`. Lo usa Jenkins. |
 | [`Jenkinsfile`](../Jenkinsfile) | Pipeline Multibranch: CI en `develop` y los PR; CI + despliegue en `test` y en `prod`. |
 | [`docker-compose.yml`](../docker-compose.yml) | Servicios, redes con alias, volúmenes y topes de memoria. |
+| [`infra/ec2/revisar-instancia.sh`](../infra/ec2/revisar-instancia.sh) | Solo lee: proyectos, puertos publicados (solo `127.0.0.1`), puertos del host, memoria, disco, certificado y HTTPS de cada dominio. Evidencia para la rúbrica. |
+| [`infra/segundo-proyecto/`](../infra/segundo-proyecto/GUIA.md) | Guía, plantillas y formulario para integrar el segundo proyecto del equipo en esta instancia (§13). |
 | [`infra/docker-manual.sh`](../infra/docker-manual.sh) | La misma arquitectura sin Compose, con los comandos de clase (didáctico, para local). |
 | [`infra/proxy/prueba-local/`](../infra/proxy/prueba-local/probar.sh) | Prueba en local la cadena de la EC2 (proxy HTTPS con el bloque de `agregar-sitio.sh` → nginx del contenedor → Django) para correr el e2e detrás de ella. |
 
@@ -212,9 +214,9 @@ Si un contenedor llega a su tope, Docker lo reinicia (`restart: unless-stopped`)
 
 1. Abre `http://IP_PUBLICA:8080` y pega la contraseña inicial (`sudo cat /var/lib/jenkins/secrets/initialAdminPassword`).
 2. *Install suggested plugins*. Después, en *Manage Jenkins → Plugins*, instala **GitHub Integration** (*GitHub Integration Plugin for Jenkins*), como en clase.
-3. Crea el **usuario administrador** con contraseña fuerte. En *Manage Jenkins → Security*: sin acceso anónimo de lectura.
+3. Crea el **usuario administrador** con contraseña fuerte. En *Manage Jenkins → Security*: sin acceso anónimo de lectura y, en *Authorization*, **Project-based Matrix Authorization Strategy** (plugin *Matrix Authorization Strategy*, de los sugeridos): tu usuario con todos los permisos y *Authenticated Users* solo con *Overall/Read*. Así cada proyecto da permisos dentro de su carpeta (paso 5).
 4. *Manage Jenkins → System → Jenkins URL*: `https://jenkins-xxx.duckdns.org/` si lo publicaste con `agregar-sitio.sh`, o `http://IP_PUBLICA:8080/`.
-5. **Credenciales** (*Manage Jenkins → Credentials → System → Global → Add credentials*). Nada de esto va al repo ni a un archivo del servidor:
+5. **Una carpeta por proyecto.** *New Item → Folder* `spotit` (plugin *Folders*, de los sugeridos). El segundo proyecto tendrá su carpeta `<proyecto>` (§13). Las credenciales se crean **dentro de la carpeta** (*spotit → Credentials → Folder → Global credentials → Add credentials*), no en *System*: así el pipeline de un proyecto no puede leer los `.env` del otro. Nada de esto va al repo ni a un archivo del servidor:
 
    | ID | Tipo | Contenido |
    |---|---|---|
@@ -223,7 +225,7 @@ Si un contenedor llega a su tope, Docker lo reinicia (`restart: unless-stopped`)
    | `spotit-env-prod` | *Secret file* | El `.env` de producción (§8). |
 
    Sin permiso de *Commit statuses*, Jenkins no puede marcar el resultado en los PR de GitHub (solo deja un aviso en su log); el resultado se ve en Jenkins. Es el precio de un token de solo lectura.
-6. **Nuevo job → Multibranch Pipeline** `spotit`:
+6. **Dentro de la carpeta `spotit`: New Item → Multibranch Pipeline** `spotit`:
    - *Branch Sources → GitHub*: credencial `github-spotit`, URL del repo.
    - *Behaviours*: *Discover branches* (todas), *Discover pull requests from origin* y **ningún** *Discover pull requests from forks* (un PR de un fork correría código ajeno con permisos de docker).
    - *Filter by name (with wildcards)*: Include `develop test prod PR-*`. Así `main`, que ya no se toca, no se construye.
@@ -364,14 +366,24 @@ docker exec -i spotit-prod-db-1 sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTG
 
 ## 13. El segundo proyecto en la misma instancia
 
-Requisitos para que conviva con SpotIt (la guía completa llega en la fase siguiente):
+El otro proyecto del equipo vive en su propio repositorio y sigue [`infra/segundo-proyecto/GUIA.md`](../infra/segundo-proyecto/GUIA.md): reglas de la instancia, valores fijos, plantillas (`docker-compose.yml`, `.env.example`, `Jenkinsfile`, `infra/desplegar.sh`) y los requisitos de la rúbrica como criterios de aceptación. Resumen del contrato:
 
-- Corre con **Docker Compose** y su propio proyecto por entorno (`docker compose -p <nombre>-test` / `-p <nombre>-prod`), con su propio `Jenkinsfile` y sus credenciales *Secret file*.
-- Publica **un solo puerto y solo en `127.0.0.1`** (8091 prod, 8092 test).
-- Tiene una **ruta de salud** que responde 200.
-- Pone topes de memoria a sus contenedores (presupuesto de ~400 MB entre los dos entornos, §6).
+- Docker Compose con un proyecto por entorno: `docker compose -p <proyecto>-test` / `-p <proyecto>-prod`.
+- **Un solo puerto publicado y solo en `127.0.0.1`: 8091 (prod) y 8092 (test).** Su `desplegar.sh` lo comprueba sobre el compose resuelto y no despliega si hay otro puerto, `container_name`, `network_mode: host` o redes `external`.
+- Base de datos en una red `internal`, ruta de salud que responde 200, contenedores sin root y topes de memoria (~400 MB de uso real entre los dos entornos, §6).
+- Credenciales en su carpeta de Jenkins: `github-<proyecto>`, `<proyecto>-env-test` y `<proyecto>-env-prod`.
 
-Datos que su responsable debe pasar para publicarlo: subdominios de DuckDNS (prod y test), puerto de cada entorno, ruta de salud, tamaño máximo de subida y si usa WebSockets. Con eso: `agregar-sitio.sh <dominio> <puerto> [tamaño] [ws]`.
+Lo que hace quien administra la instancia cuando recibe el formulario lleno (`infra/segundo-proyecto/DATOS-PARA-LA-INSTANCIA.md`):
+
+1. **Revisar su `Jenkinsfile`** antes del primer build: corre con acceso a Docker en la instancia compartida (§7, riesgo del grupo `docker`).
+2. **Publicar sus dominios** en el proxy y añadirlos al certificado compartido, con el tamaño de subida y los WebSockets del formulario:
+   ```sh
+   sudo -E bash infra/proxy/agregar-sitio.sh <subdominio-prod> 8091 <tamaño> [ws]
+   sudo -E bash infra/proxy/agregar-sitio.sh <subdominio-test> 8092 <tamaño> [ws]
+   ```
+3. **Jenkins:** crear la carpeta `<proyecto>` y un usuario para su responsable. En la carpeta, *Configure → Enable project-based security*: a ese usuario *Job* (Build, Cancel, Configure, Create, Read, Workspace), *Credentials* (Create, Update, View) y *Run* (Replay). Él crea ahí sus credenciales y su job Multibranch con las mismas reglas del §7 (filtro `develop test prod PR-*`, sin PR de forks).
+4. Darle la *Payload URL* del webhook (la misma de SpotIt) y la IP pública para sus subdominios.
+5. Tras su primer despliegue: `sudo bash infra/ec2/revisar-instancia.sh` debe terminar en «Sin problemas».
 
 ## 14. Lista de verificación
 
@@ -381,9 +393,11 @@ Datos que su responsable debe pasar para publicarlo: subdominios de DuckDNS (pro
 - [ ] Subdominios de DuckDNS (de cada integrante) apuntando a la IP.
 - [ ] `agregar-sitio.sh` para cada dominio; `sudo certbot certificates` muestra **un** certificado (`equipo`) con todos; `sudo certbot renew --dry-run` sin errores.
 - [ ] Jenkins: plugins sugeridos + GitHub Integration, admin con contraseña fuerte, sin lectura anónima, Jenkins URL correcta, un ejecutor.
-- [ ] Credenciales `github-spotit`, `spotit-env-test` y `spotit-env-prod`.
+- [ ] Autorización por proyecto; carpeta `spotit` con las credenciales `github-spotit`, `spotit-env-test` y `spotit-env-prod` dentro (no en *System*).
 - [ ] Job Multibranch con el filtro `develop test prod PR-*` y sin PR de forks; webhook (push + pull request) entregado (✔ verde en GitHub).
 - [ ] Un push a `develop` corre CI sin desplegar; fusionar en `test` despliega `spotit-test`; fusionar en `prod` despliega `spotit-prod`.
 - [ ] `https://` de cada entorno abre la app con candado; `/api/health/` responde `ok`; foto subida y visible; aviso push recibido en un celular.
 - [ ] `docker ps` solo muestra puertos en `127.0.0.1`; `free -m` y `docker stats` dentro del presupuesto.
 - [ ] Respaldo de `pgdata` y `media` probado y copiado fuera de la instancia.
+- [ ] Segundo proyecto: carpeta y usuario en Jenkins, sus dos dominios en el certificado `equipo`, desplegado en 8091/8092.
+- [ ] `sudo bash infra/ec2/revisar-instancia.sh` termina en «Sin problemas» (guardar la salida como evidencia).
