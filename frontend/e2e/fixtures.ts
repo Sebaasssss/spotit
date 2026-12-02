@@ -10,6 +10,7 @@ export const CAPTURAS = process.env.CAPTURAS === '1'
 export const IGNORAR_HTTPS = process.env.E2E_IGNORAR_HTTPS === '1'
 
 export const ADMIN_EMAIL = 'e2e.admin@ejemplo.mx'
+export const SUPER_EMAIL = 'e2e.super@ejemplo.mx'
 
 export function estadoPath(proyecto: string) {
   return path.join('e2e', '.auth', `${proyecto}.json`)
@@ -17,6 +18,10 @@ export function estadoPath(proyecto: string) {
 
 export function estadoAdminPath(proyecto: string) {
   return path.join('e2e', '.auth', `admin-${proyecto}.json`)
+}
+
+export function estadoSuperPath(proyecto: string) {
+  return path.join('e2e', '.auth', `super-${proyecto}.json`)
 }
 
 /**
@@ -51,6 +56,9 @@ export const test = conSesion(estadoPath)
 
 /** Igual, con la sesión del administrador de pruebas. */
 export const testAdmin = conSesion(estadoAdminPath)
+
+/** Igual, con la sesión del superadmin de pruebas (categorías y usuarios). */
+export const testSuper = conSesion(estadoSuperPath)
 
 export { expect }
 
