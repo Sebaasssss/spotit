@@ -34,6 +34,8 @@ GRACIA_YA_USADA = "gracia_ya_usada"
 GRACIA_SUCESOR_INVALIDADO = "gracia_sucesor_invalidado"
 REUTILIZACION_DETECTADA = "reutilizacion_detectada"
 USUARIO_INACTIVO = "usuario_inactivo"
+# Emitido antes de un cambio de contraseña o de una desactivación (accounts/sesiones.py).
+SESIONES_CERRADAS = "sesiones_cerradas"
 
 # Atributos que una vista puede poner en su respuesta para precisar el motivo.
 ATTR_MOTIVO = "_spotit_motivo_401"

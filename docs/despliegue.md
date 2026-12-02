@@ -7,7 +7,8 @@ Archivos:
 | Archivo | Para qué |
 |---|---|
 | [`infra/ec2/configurar-ec2.sh`](../infra/ec2/configurar-ec2.sh) | Prepara la instancia: Git, Docker, Jenkins, swap, nginx y certbot. Idempotente; sirve como *user data* o por SSH. |
-| [`infra/proxy/agregar-sitio.sh`](../infra/proxy/agregar-sitio.sh) | Publica un proyecto por HTTPS: bloque `server` en el nginx del host + certificado con certbot. |
+| [`infra/proxy/agregar-sitio.sh`](../infra/proxy/agregar-sitio.sh) | Publica un proyecto por HTTPS: bloque `server` en el nginx del host y su dominio añadido al certificado compartido (certbot). |
+| [`infra/proxy/quitar-sitio.sh`](../infra/proxy/quitar-sitio.sh) | Saca un dominio del proxy y vuelve a emitir el certificado compartido sin él. |
 | [`infra/ec2/desplegar.sh`](../infra/ec2/desplegar.sh) | Levanta un entorno (`test` o `prod`) con su propio `docker compose -p`, espera a que esté sano y comprueba `/api/health/`. Lo usa Jenkins. |
 | [`Jenkinsfile`](../Jenkinsfile) | Pipeline Multibranch: CI en `develop` y los PR; CI + despliegue en `test` y en `prod`. |
 | [`docker-compose.yml`](../docker-compose.yml) | Servicios, redes con alias, volúmenes y topes de memoria. |
@@ -58,7 +59,7 @@ flowchart TB
   wt --> push
 ```
 
-- **Una sola configuración HTTPS para todos los proyectos:** el nginx del host termina el TLS de todos los dominios (un bloque `server` y un certificado por dominio) y reenvía a `127.0.0.1:<puerto>` del proyecto. Ningún contenedor publica puertos hacia fuera.
+- **Una sola configuración HTTPS para todos los proyectos:** el nginx del host termina el TLS de todos los dominios con **un solo certificado** de Let's Encrypt que los incluye a todos (`equipo`), con un bloque `server` por dominio que reenvía a `127.0.0.1:<puerto>` del proyecto. Ningún contenedor publica puertos hacia fuera.
 - **Un proyecto de Compose por entorno:** `docker compose -p spotit-test` y `-p spotit-prod`. Compose antepone el proyecto a redes, volúmenes y contenedores (`spotit-prod_pgdata`, `spotit-prod-db-1`), así que los entornos no comparten nada: cada uno tiene su base, sus fotos y su `basedatos`.
 - **Redes de cada entorno:** `spotit-publica` (frontend `web`, backend `api`, push-worker; con salida a internet, que el worker necesita para los avisos) y `spotit-datos` con `internal: true` (db `basedatos`, backend, push-worker): la base no tiene salida a internet ni puertos publicables.
 - **Cadena de un request:** navegador → nginx del host (TLS; fija `X-Forwarded-Proto: https` y **sobrescribe** `X-Forwarded-For` con la IP real) → nginx del contenedor (sirve la PWA, añade su IP a `X-Forwarded-For`) → gunicorn. Django confía en `X-Forwarded-Proto` (`SECURE_PROXY_SSL_HEADER`) y toma la IP del cliente de la penúltima entrada (`NUM_PROXIES=2`) para los límites de intentos.
@@ -73,7 +74,8 @@ flowchart TB
 | 80 | nginx del host: reto de Let's Encrypt y redirección a HTTPS | 0.0.0.0/0 |
 | 443 | nginx del host: todos los proyectos por HTTPS | 0.0.0.0/0 |
 | 8080 | Jenkins | 0.0.0.0/0 (lo pide la rúbrica; ver §7 para limitarlo) |
-| 3306 | MySQL, **solo** si el segundo proyecto lo usa y se requiere acceso externo | Las IP que se necesiten, nunca 0.0.0.0/0 si se puede evitar |
+
+Nada más: ni 3306, ni 5432, ni 8000, ni los puertos locales de abajo.
 
 **Puertos locales** (solo `127.0.0.1`, **no** van en el grupo de seguridad; los usa el nginx del host):
 
@@ -157,8 +159,14 @@ Argumentos: `<dominio> <puerto> [tamaño_máximo] [ws]`. El tamaño máximo por 
 Qué hace:
 
 1. Escribe `/etc/nginx/sites-available/<dominio>.conf` (un `server` que reenvía a `127.0.0.1:<puerto>` con `Host`, `X-Real-IP`, `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port` y `X-Forwarded-For` **sobrescrito**), lo habilita, valida con `nginx -t` (si falla, deja todo como estaba) y recarga.
-2. Comprueba con el servicio de metadatos que el dominio resuelve a la IP de esta instancia; si no, se detiene antes de gastar intentos de Let's Encrypt (límite de 5 fallos por hora).
-3. `certbot --nginx -d <dominio> --redirect --keep-until-expiring`: pide el certificado, lo instala en el bloque y redirige http → https. Si ya existía uno vigente, solo lo vuelve a instalar.
+2. Arma la lista de dominios del certificado compartido (`sudo certbot certificates --cert-name equipo`) más el nuevo, y comprueba con el servicio de metadatos que **todos** resuelven a la IP de esta instancia; si alguno no, se detiene antes de gastar intentos de Let's Encrypt (límite de 5 fallos por hora).
+3. `certbot --nginx --cert-name equipo -d <dominio1> -d <dominio2> … --redirect --keep-until-expiring`: vuelve a emitir el certificado con la lista completa, lo instala en el bloque de cada dominio y redirige http → https. Si la lista no cambió y sigue vigente, solo lo vuelve a instalar.
+
+**Riesgo del certificado compartido:** Let's Encrypt valida todos los dominios en cada emisión y renovación. Si uno deja de apuntar a la instancia (alguien no actualizó su DuckDNS tras reiniciar el laboratorio, o un subdominio se dejó de usar), falla la renovación de todos. Arreglo: actualizar ese DuckDNS o sacar el dominio con un comando:
+
+```sh
+sudo -E bash infra/proxy/quitar-sitio.sh <dominio>   # borra su bloque y emite el certificado sin él
+```
 
 Es idempotente: si cambia el puerto o el tamaño, se vuelve a correr con los valores nuevos.
 
@@ -303,6 +311,10 @@ El despliegue lo hace Jenkins al fusionar un PR en `test` o en `prod`. Orden la 
 3. Jenkins con sus credenciales, el job y el webhook (§7).
 4. PR `develop → test`: al fusionarlo, Jenkins despliega `spotit-test`. Comprueba `https://spotit-test-xxx.duckdns.org`.
 5. PR `test → prod`: despliega `spotit-prod`.
+6. **Primer superadministrador** de cada entorno (una sola vez; los administradores se crean después desde el panel):
+   ```sh
+   docker exec -it spotit-prod-backend-1 python manage.py createsuperuser   # y spotit-test-backend-1
+   ```
 
 Comprobaciones en el servidor:
 
@@ -364,10 +376,10 @@ Datos que su responsable debe pasar para publicarlo: subdominios de DuckDNS (pro
 ## 14. Lista de verificación
 
 - [ ] Instancia Ubuntu 24.04, `t3.small` (o mayor), **30 GB**; llave `.pem`/`.ppk` fuera del repo.
-- [ ] Grupo de seguridad: 22 (tu IP), 80, 443, 8080. Ni 5432, ni 8000, ni 808x.
+- [ ] Grupo de seguridad: 22 (tu IP), 80, 443, 8080 y nada más.
 - [ ] `configurar-ec2.sh` terminó: versiones, `certbot.timer` activo, swap de 4 GB, IP y contraseña de Jenkins; sesión SSH reabierta.
 - [ ] Subdominios de DuckDNS (de cada integrante) apuntando a la IP.
-- [ ] `agregar-sitio.sh` para cada dominio; `sudo certbot certificates` los lista; `sudo certbot renew --dry-run` sin errores.
+- [ ] `agregar-sitio.sh` para cada dominio; `sudo certbot certificates` muestra **un** certificado (`equipo`) con todos; `sudo certbot renew --dry-run` sin errores.
 - [ ] Jenkins: plugins sugeridos + GitHub Integration, admin con contraseña fuerte, sin lectura anónima, Jenkins URL correcta, un ejecutor.
 - [ ] Credenciales `github-spotit`, `spotit-env-test` y `spotit-env-prod`.
 - [ ] Job Multibranch con el filtro `develop test prod PR-*` y sin PR de forks; webhook (push + pull request) entregado (✔ verde en GitHub).

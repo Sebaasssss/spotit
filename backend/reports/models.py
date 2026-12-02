@@ -9,15 +9,38 @@ from django.core.validators import (
 )
 from django.db import models
 from django.utils import timezone
+from django.utils.text import slugify
 
-from accounts.models import Rol
+from accounts.models import ROLES_ADMIN, Rol
 
 DESCRIPCION_MIN = 10
 DESCRIPCION_MAX = 1000
 
 
+SLUG_MAX = 40
+
+
+def slug_unico(nombre: str, *, excluir_pk=None) -> str:
+    """Slug para una categoría nueva: sin acentos ni símbolos («Baño» → «bano») y único: si ya
+    existe, se añade -2, -3… («Bano» después de «Baño» → «bano-2»)."""
+    base = slugify(nombre)[: SLUG_MAX - 4].strip("-") or "categoria"
+    existentes = set(
+        Categoria.objects.filter(slug__startswith=base)
+        .exclude(pk=excluir_pk)
+        .values_list("slug", flat=True)
+    )
+    if base not in existentes:
+        return base
+    n = 2
+    while f"{base}-{n}" in existentes:
+        n += 1
+    return f"{base}-{n}"
+
+
 class Categoria(models.Model):
-    """Tipo de incidencia. Se gestiona desde el admin; desactivarla la oculta del formulario."""
+    """Tipo de incidencia. La gestiona el superadmin desde el panel; desactivarla la oculta del
+    formulario. El slug no cambia nunca: lo usan los reportes pendientes de la cola sin conexión
+    y los enlaces de los filtros."""
 
     nombre = models.CharField("nombre", max_length=80, unique=True)
     slug = models.SlugField("identificador", max_length=40, unique=True)
@@ -29,6 +52,9 @@ class Categoria(models.Model):
     )
     orden = models.PositiveSmallIntegerField("orden", default=0)
     activa = models.BooleanField("activa", default=True)
+    # Cuándo se desactivó. Un reporte guardado sin conexión antes de este momento se acepta
+    # aunque la categoría ya no esté activa (ver ReporteCrearSerializer).
+    desactivada_en = models.DateTimeField("desactivada el", null=True, blank=True, editable=False)
 
     class Meta:
         verbose_name = "categoría"
@@ -37,6 +63,16 @@ class Categoria(models.Model):
 
     def __str__(self):
         return self.nombre
+
+    def save(self, *args, **kwargs):
+        if self.activa:
+            self.desactivada_en = None
+        elif self.desactivada_en is None:
+            self.desactivada_en = timezone.now()
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None and "activa" in update_fields:
+            kwargs["update_fields"] = {*update_fields, "desactivada_en"}
+        super().save(*args, **kwargs)
 
 
 class Estado(models.TextChoices):
@@ -166,7 +202,7 @@ class Reporte(models.Model):
         """Oculto: solo lo ven su autor (marcado como oculto) y los administradores."""
         if not self.oculto:
             return True
-        return self.es_de(user) or getattr(user, "rol", None) == Rol.ADMINISTRADOR
+        return self.es_de(user) or getattr(user, "rol", None) in ROLES_ADMIN
 
     def es_de(self, user) -> bool:
         return bool(user and user.is_authenticated and self.autor_id == user.pk)

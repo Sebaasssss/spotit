@@ -19,6 +19,14 @@ docker compose up --build
 
 La app queda en <http://localhost:8080> (o el puerto de `HTTP_PORT`). nginx sirve el build de la PWA y hace proxy de `/api` al backend; es el único servicio expuesto.
 
+**El primer superadministrador** se crea desde el servidor; los demás administradores, después, desde el panel:
+
+```sh
+docker compose exec backend python manage.py createsuperuser
+```
+
+Roles: **ciudadano** (se registra en la app: reporta, vota y sigue sus reportes), **administrador** (panel de reportes: estados, notas y moderación) y **superadministrador** (todo lo del administrador, más el catálogo de categorías y la gestión de usuarios). Cualquiera cambia su contraseña desde la portada («Cambiar contraseña»).
+
 | Servicio   | Qué es                                   | Puerto en desarrollo |
 |------------|------------------------------------------|----------------------|
 | `frontend` | nginx con el build de Vite + proxy `/api` | `HTTP_PORT` (8080)   |

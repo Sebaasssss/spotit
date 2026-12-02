@@ -18,17 +18,32 @@ class UserManagerTests(TestCase):
         self.assertFalse(user.is_superuser)
         self.assertTrue(user.check_password("una-clave-segura-1"))
 
-    def test_create_superuser_crea_administrador(self):
+    def test_create_superuser_crea_superadmin(self):
         admin = User.objects.create_superuser(
             "admin@ejemplo.mx", "otra-clave-segura", nombre="Admin"
         )
 
-        self.assertEqual(admin.rol, Rol.ADMINISTRADOR)
-        self.assertTrue(admin.es_administrador)
+        self.assertEqual(admin.rol, Rol.SUPERADMIN)
+        self.assertTrue(admin.es_superadmin)
+        self.assertTrue(admin.es_administrador)  # puede todo lo del administrador
         self.assertTrue(admin.is_staff)
         self.assertTrue(admin.is_superuser)
 
-    def test_comando_createsuperuser_crea_administrador(self):
+    def test_acceso_al_admin_de_django_sigue_al_rol(self):
+        user = User.objects.create_user("rosa@ejemplo.mx", "una-clave-segura-1", nombre="Rosa")
+        user.rol = Rol.ADMINISTRADOR
+        user.is_staff = True  # intentar dárselo a mano no sirve
+        user.save()
+        user.refresh_from_db()
+        self.assertFalse(user.is_staff)
+
+        user.rol = Rol.SUPERADMIN
+        user.save(update_fields=["rol"])
+        user.refresh_from_db()
+        self.assertTrue(user.is_staff)
+        self.assertTrue(user.is_superuser)
+
+    def test_comando_createsuperuser_crea_superadmin(self):
         call_command(
             "createsuperuser",
             "--noinput",
@@ -38,7 +53,7 @@ class UserManagerTests(TestCase):
         )
 
         user = User.objects.get(email="cli@ejemplo.mx")
-        self.assertEqual(user.rol, Rol.ADMINISTRADOR)
+        self.assertEqual(user.rol, Rol.SUPERADMIN)
         self.assertTrue(user.is_staff)
 
     def test_email_obligatorio(self):
