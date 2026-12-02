@@ -33,9 +33,9 @@ from rest_framework_simplejwt.exceptions import TokenBackendError
 from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.state import token_backend
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
-from rest_framework_simplejwt.tokens import RefreshToken
 
 from . import auditoria
+from .sesiones import refresh_para, token_anterior_al_corte
 
 
 def _key_gracia(jti: str) -> str:
@@ -198,6 +198,9 @@ def reuse_within_grace(raw_refresh: str):
     user = _usuario_activo(user_id)
     if user is None:
         return None, auditoria.USUARIO_INACTIVO
+    if token_anterior_al_corte(user, payload):
+        # Cambió la contraseña o se desactivó la cuenta: no hay gracia para lo anterior.
+        return None, auditoria.SESIONES_CERRADAS
 
     with transaction.atomic():
         _bloquear_usuario(user_id)
@@ -211,7 +214,7 @@ def reuse_within_grace(raw_refresh: str):
                 return None, auditoria.REUTILIZACION_DETECTADA
             # Sin rotación reciente: logout, ventana vencida o un token nunca rotado.
             return None, auditoria.REFRESH_REVOCADO
-        nuevo = RefreshToken.for_user(user)
+        nuevo = refresh_para(user)
         motivo = _registrar(jti, nuevo[api_settings.JTI_CLAIM])
     if motivo:
         return None, motivo

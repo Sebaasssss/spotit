@@ -160,7 +160,8 @@ CSRF_COOKIE_SECURE = env("AUTH_COOKIE_SECURE")
 REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        # La de simplejwt, más el corte de sesiones al cambiar contraseña o desactivar.
+        "accounts.sesiones.JWTAuthenticationConCorte",
     ],
     # Seguro por defecto: cada vista pública lo declara explícitamente.
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
