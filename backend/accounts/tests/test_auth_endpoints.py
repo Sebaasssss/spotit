@@ -183,7 +183,7 @@ class ThrottleTests(AuthTestCase):
         self.assertEqual(codes[10], 429)
 
 
-# Cabecera que llega a Django en la EC2: nginx del host la sobrescribe con la IP real del
+# Cabecera que llega a Django en la EC2: nginx del proxy la sobrescribe con la IP real del
 # cliente y nginx del contenedor añade la del host (la puerta de enlace de la red de Docker).
 PUERTA_DOCKER = "172.18.0.1"
 

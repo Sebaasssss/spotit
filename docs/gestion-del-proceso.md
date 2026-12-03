@@ -12,8 +12,8 @@ Cómo el proyecto aplica los marcos vistos en las exposiciones de la materia. To
 ## ITIL e ISO/IEC 20000: gestión de cambios y servicio
 
 - **Cada cambio pasa por una rama y un pull request.** El trabajo sale de `develop` y vuelve a `develop` con PR; los commits son pequeños y con mensaje convencional (`feat:`, `fix:`, `docs:`).
-- **Promoción controlada.** `main` (subida inicial) → `develop` →PR→ `test` →PR→ `prod`, y solo la hace el responsable. Nunca hay fusiones directas a `main`, `test` ni `prod` (`CLAUDE.md`, sección "Flujo de ramas"). `main` conserva la base inicial (Fases 1 a 5), fusionada antes de adoptar el flujo; desde la Fase 6 no se toca.
-- **Validación automática.** El `Jenkinsfile` corre linters y pruebas en `develop`, en cada PR y en cada despliegue. Solo `test` y `prod` despliegan, cada uno en su propio entorno (`spotit-test` y `spotit-prod`), así un cambio se prueba en `test` antes de llegar a producción.
+- **Promoción controlada.** `main` (subida inicial) → `develop` →PR→ `test` →PR→ `prod`, y solo la hace el responsable. Nunca hay fusiones directas a `main`, `test` ni `prod` (`CLAUDE.md`, sección "Flujo de ramas"). `main` solo tiene la subida inicial.
+- **Validación automática.** Dos pipelines en Jenkins, `spotit-test` y `spotit-prod`, disparados por un solo webhook: cada push a su rama corre linters y pruebas y, solo si pasan, despliega su entorno. Un cambio se prueba en `test` antes de llegar a producción.
 - **Despliegue repetible y reversible.** `infra/ec2/desplegar.sh` despliega siempre igual, valida el `.env` del entorno, espera a que los healthchecks estén sanos, comprueba `/api/health/` y falla si algo no arranca. Para revertir: un PR con `git revert`, o *Replay* del último build correcto en Jenkins (`docs/despliegue.md`, §11).
 - **Disponibilidad.** Los healthchecks de `db`, `backend` y `frontend` y `depends_on: service_healthy` evitan arrancar un servicio antes que sus dependencias. Además, `restart: unless-stopped`.
 - **Registro de decisiones.** `docs/decisiones.md` documenta cada cambio importante y su porqué.
@@ -30,15 +30,15 @@ Cómo el proyecto aplica los marcos vistos en las exposiciones de la materia. To
 - La base está en una red `internal`, sin salida a internet ni puertos publicados.
 - El grupo de seguridad abre solo 22 (tu IP), 8080, 80 y 443.
 - El token de GitHub de Jenkins es *fine-grained*, de un solo repo y de solo lectura.
-- Jenkins tiene un solo ejecutor y no construye PR de forks. Su usuario está en el grupo `docker`, que equivale a root en la instancia: es un riesgo aceptado y mitigado (`docs/despliegue.md`, §7).
+- Jenkins tiene un solo ejecutor y sus pipelines solo construyen las ramas `test` y `prod` del repo propio, que solo cambian por PR. Su usuario está en el grupo `docker`, que equivale a root en la instancia: es un riesgo aceptado y mitigado (`docs/despliegue.md`, §7).
 - Los proyectos publican su puerto solo en `127.0.0.1`; `desplegar.sh` se niega a desplegar si el `.env` dice otra cosa.
 - El panel de administración exige el rol, y la API responde 401 o 403.
 - El administrador ve del autor solo nombre y email, y solo en el detalle.
 
 **Proteger los datos en tránsito y las sesiones**
-- HTTPS obligatorio: nginx en el host como proxy inverso único para todos los proyectos, con certificados de Let's Encrypt emitidos y renovados por certbot (`certbot.timer`).
+- HTTPS obligatorio: un solo proxy inverso para todos los proyectos (nginx en Docker, `infra/proxy/`), con un solo dominio y un solo certificado de Let's Encrypt, emitido con `certbot certonly --webroot` y renovado por el servicio `certbot` cada 12 h.
 - Cookie de refresh `httpOnly`, `SameSite=Strict` y `Secure`, con rotación y detección de reutilización.
-- Límites de intentos en login, registro y envío de reportes, por la IP real del cliente: el proxy del host sobrescribe `X-Forwarded-For` y Django solo confía en sus 2 proxies (`NUM_PROXIES`), así que falsear esa cabecera no evade el límite.
+- Límites de intentos en login, registro y envío de reportes, por la IP real del cliente: el proxy del equipo sobrescribe `X-Forwarded-For` y Django solo confía en sus 2 proxies (`NUM_PROXIES`), así que falsear esa cabecera no evade el límite.
 - Fotos con URL firmadas, sin rutas del servidor.
 
 **Detectar**

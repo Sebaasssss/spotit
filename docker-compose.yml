@@ -113,7 +113,7 @@ services:
         condition: service_healthy
     mem_limit: ${FRONTEND_MEM:-128m}
     # En local: 0.0.0.0:8080. En la EC2: HTTP_BIND=127.0.0.1 y un puerto por entorno
-    # (8081 prod, 8082 test); el nginx del host lo publica por 80/443 con su dominio.
+    # (8081 prod, 8082 test); el proxy del equipo (infra/proxy/) lo publica por 443.
     ports:
       - "${HTTP_BIND:-0.0.0.0}:${HTTP_PORT:-8080}:8080"
     healthcheck:
