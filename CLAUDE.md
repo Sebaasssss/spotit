@@ -69,7 +69,7 @@ CLAUDE.md
 ## Flujo de ramas
 - Flujo: `main` (subida inicial; ya no se toca) → `develop` →PR→ `test` →PR→ `prod`
 - Ramas permanentes: `main` (base inicial), `develop` (integración), `test` (entorno de pruebas, se despliega en `spotit-test`) y `prod` (producción, se despliega en `spotit-prod`)
-- `main` contiene la base inicial (Fases 1 a 5), fusionada antes de adoptar este flujo. Desde la Fase 6 no se toca ni recibe merges, y no se reescribe
+- `main` solo tiene la subida inicial (el primer commit del repo); no se toca ni recibe merges. La rama por defecto de GitHub es `develop`
 - Las ramas de trabajo (`feat/…`, `fix/…`, `docs/…`) salen de `develop` actualizado y vuelven a `develop` con pull request
 - La promoción es `develop → test → prod`, siempre con pull request, y **solo la hace el usuario**; nunca se fusiona ni se hace push directo a `main`, `test` ni `prod`
 - Para empezar una rama: `git switch develop`, `git pull --ff-only origin develop`, `git switch -c <rama>`

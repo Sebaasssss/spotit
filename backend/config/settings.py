@@ -172,7 +172,7 @@ REST_FRAMEWORK = {
     # Proxies de confianza delante de Django. Los límites de intentos identifican al cliente
     # por la entrada de X-Forwarded-For que puso el proxy más externo; sin este valor DRF usa
     # la cabecera completa y basta con cambiarla en cada intento para saltarse el límite.
-    # En la EC2 son 2: nginx del host (sobrescribe X-Forwarded-For con la IP real) y nginx
+    # En la EC2 son 2: nginx del proxy (sobrescribe X-Forwarded-For con la IP real) y nginx
     # del contenedor (añade la del host). En desarrollo, sin proxy del host, es 1 (override).
     "NUM_PROXIES": env("NUM_PROXIES"),
 }

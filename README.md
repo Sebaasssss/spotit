@@ -35,7 +35,7 @@ Roles: **ciudadano** (se registra en la app: reporta, vota y sigue sus reportes)
 | `db`       | PostgreSQL 16 con volumen `pgdata`        | `127.0.0.1:5433`     |
 | `push-worker` | Envía los avisos push encolados         | —                    |
 
-Redes: `spotit-publica` (frontend `web` ↔ backend `api`, push-worker) y `spotit-datos`, interna (backend y push-worker ↔ db `basedatos`). En desarrollo la base se une además a `spotit-dev` para publicar el 5433. En la EC2 hay un proyecto de Compose por entorno (`spotit-test` y `spotit-prod`), cada uno publicado solo en `127.0.0.1`, y el nginx del host con certbot pone el HTTPS delante; ver [docs/despliegue.md](docs/despliegue.md).
+Redes: `spotit-publica` (frontend `web` ↔ backend `api`, push-worker) y `spotit-datos`, interna (backend y push-worker ↔ db `basedatos`). En desarrollo la base se une además a `spotit-dev` para publicar el 5433. En la EC2 hay un proyecto de Compose por entorno (`spotit-test` y `spotit-prod`), cada uno publicado solo en `127.0.0.1`, y el proxy del equipo (nginx y certbot en Docker, `infra/proxy/`) pone el HTTPS delante con un solo dominio: `https://spotit.DOMINIO` y `https://spotit-test.DOMINIO`. Jenkins tiene dos pipelines (`spotit-test` y `spotit-prod`) y el repo un solo webhook; ver [docs/despliegue.md](docs/despliegue.md).
 
 Sin Compose, con los comandos vistos en clase: `infra/docker-manual.sh subir | estado | bajar | limpiar` (en Git Bash, con `MSYS_NO_PATHCONV=1`).
 
