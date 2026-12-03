@@ -11,7 +11,7 @@ services:
       AUTH_COOKIE_SECURE: "True"
       NUM_PROXIES: "2"
 
-  # Hace el papel del nginx del host con el bloque que genera agregar-sitio.sh. Como aquí es un
+  # Hace el papel del proxy con el bloque de ruta que genera proxy.sh. Como aquí es un
   # contenedor, reenvía a web:8080 por la red en vez de a 127.0.0.1:<puerto>; las cabeceras y la
   # cadena de proxies son las mismas.
   proxy:
