@@ -74,7 +74,7 @@ case "$(valor_env DEBUG)" in
 	*) fallar "DEBUG debe estar apagado en la instancia." ;;
 esac
 DOMINIO="$(valor_env DOMINIO)"
-[ -n "$DOMINIO" ] || fallar "define DOMINIO (el subdominio de DuckDNS de este entorno)."
+[ -n "$DOMINIO" ] || fallar "define DOMINIO (<proyecto>-test.DOMINIO o <proyecto>.DOMINIO del equipo)."
 RUTA_SALUD="$(valor_env RUTA_SALUD)"
 RUTA_SALUD="${RUTA_SALUD:-/}"
 

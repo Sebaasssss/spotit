@@ -1,6 +1,6 @@
 # Datos para la instancia
 
-Formulario del segundo proyecto. Se llena cuando el proyecto ya pasa la verificación de `GUIA.md` §9.2 y se entrega a quien administra la instancia. Con estos datos publica los dominios en el proxy compartido, los añade al certificado y prepara Jenkins.
+Formulario del segundo proyecto. Se llena cuando el proyecto ya pasa la verificación de `GUIA.md` §9.2 y se entrega a quien administra la instancia. Con estos datos añade sus dos rutas al proxy del equipo (`<proyecto>.DOMINIO` y `<proyecto>-test.DOMINIO`), vuelve a emitir el certificado y prepara su carpeta en Jenkins.
 
 No incluir aquí contraseñas, tokens ni el contenido del `.env`: esos van solo en las credenciales de Jenkins.
 
@@ -9,8 +9,6 @@ No incluir aquí contraseñas, tokens ni el contenido del `.env`: esos van solo 
 | Nombre corto del proyecto | | El mismo `<proyecto>` del `Jenkinsfile` y de `infra/desplegar.sh` |
 | Nombre visible de la app | | Cómo se llama para los usuarios |
 | URL del repositorio en GitHub | | Para revisar el `Jenkinsfile` antes del primer build |
-| Subdominio de prod | | `….duckdns.org`, en tu cuenta de DuckDNS, ya apuntando a la IP de la instancia |
-| Subdominio de test | | Igual que el de prod |
 | Puerto de prod | 8091 | Fijo |
 | Puerto de test | 8092 | Fijo |
 | Ruta de salud | | P. ej. `/api/salud`; debe responder 200 |
@@ -30,4 +28,3 @@ Marcar cada una:
 - [ ] Linters y pruebas del backend y del frontend en verde, incluidas las de accesos denegados (`401`/`403`).
 - [ ] Las etapas de pruebas del `Jenkinsfile` ya no son el `exit 1` de la plantilla.
 - [ ] Ramas `main`, `develop`, `test` y `prod` creadas; todo el trabajo entró a `develop` por pull request.
-- [ ] Los dos subdominios responden al `ping` con la IP de la instancia.
