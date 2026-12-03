@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Configura una EC2 con Ubuntu para los proyectos del equipo, con los pasos vistos en clase:
 #   1. Git            2. Docker (repo oficial)      3. usuarios en el grupo docker
-#   4. Jenkins LTS con apt y systemd (puerto 8080)
+#   4. Jenkins LTS con apt y systemd (puerto 8080), con la «configuración importante» de la
+#      unidad 3: /tmp como tmpfs de 2 GB para que los ejecutores no queden offline
 # y lo que necesita una instancia compartida de 2 GB:
 #   5. swap, logs y caché de Docker acotados
-#   6. nginx + certbot en el host: el proxy inverso con HTTPS para todos los proyectos
+# El proxy inverso (nginx + certbot) no se instala en el host: corre en Docker
+# (infra/proxy/proxy.sh), igual que los proyectos.
 #
 # Sirve de dos formas (es idempotente: se puede correr varias veces sin romper nada):
 #   - Como "user data" al crear la instancia (corre como root; la salida queda en
@@ -14,9 +16,7 @@
 # Variables opcionales:
 #   SWAP_GB=4                     tamaño del swap
 #   JENKINS_HEAP=512m             memoria máxima de Jenkins (Java -Xmx)
-#   SITIOS="dom:puerto[:tamaño[:ws]] …" y CERTBOT_EMAIL=…
-#                                 publica esos sitios con infra/proxy/agregar-sitio.sh (solo si
-#                                 el script corre desde el repo y el DNS ya apunta aquí)
+#   TMP_SIZE=2G                   tamaño del /tmp en memoria (mínimo 1G para los ejecutores)
 #
 # No contiene secretos. Al final imprime versiones, IP pública y la contraseña inicial de Jenkins.
 set -euo pipefail
@@ -32,8 +32,8 @@ USUARIO="${SUDO_USER:-ubuntu}"
 [ "$USUARIO" = root ] && USUARIO=ubuntu
 SWAP_GB="${SWAP_GB:-4}"
 JENKINS_HEAP="${JENKINS_HEAP:-512m}"
+TMP_SIZE="${TMP_SIZE:-2G}"
 JENKINS_HOME=/var/lib/jenkins
-DIR_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 
 paso() { printf '\n========== %s ==========\n' "$*"; }
 
@@ -81,7 +81,7 @@ sudo apt update
 sudo apt install -y jenkins
 # Añadido a la clase: Jenkins ejecuta el pipeline (docker build y docker compose), así que
 # también va en el grupo docker. RIESGO: estar en ese grupo equivale a ser root en el host
-# (puede montar / en un contenedor). Mitigaciones en docs/despliegue.md §5: solo ramas del
+# (puede montar / en un contenedor). Mitigaciones en docs/despliegue.md §7: solo ramas del
 # repo propio, nunca PR de forks, admin con contraseña fuerte y Jenkins actualizado.
 sudo usermod -aG docker jenkins
 
@@ -98,9 +98,35 @@ Jenkins.get().setNumExecutors(1)
 Jenkins.get().save()
 EOF
 sudo chown jenkins:jenkins "$JENKINS_HOME/init.groovy.d/un-ejecutor.groovy"
+
+# «CONFIGURACIÓN IMPORTANTE» (Notion, unidad 3): Jenkins marca sus ejecutores como offline si
+# /tmp tiene menos de 1 GB libre. Se monta /tmp como tmpfs de 2 GB, permanente con una unidad
+# de systemd. Un tmpfs solo ocupa la memoria que de verdad usa (y puede ir al swap).
+sudo tee /etc/systemd/system/tmp.mount >/dev/null <<EOF
+[Unit]
+Description=Temporary Directory
+Before=local-fs.target
+
+[Mount]
+What=tmpfs
+Where=/tmp
+Type=tmpfs
+Options=mode=1777,nosuid,nodev,size=$TMP_SIZE
+
+[Install]
+WantedBy=local-fs.target
+EOF
 sudo systemctl daemon-reload
+sudo systemctl enable tmp.mount
+if findmnt -n -o FSTYPE /tmp | grep -q tmpfs; then
+	sudo mount -o "remount,size=$TMP_SIZE" /tmp
+else
+	sudo systemctl start tmp.mount
+fi
+df -h /tmp
+
 sudo systemctl enable jenkins
-# Se reinicia para que tome el grupo docker y la memoria.
+# Se reinicia para que tome el grupo docker, la memoria y el /tmp nuevo.
 sudo systemctl restart jenkins
 
 # ---------------------------------------------------------------------------
@@ -134,55 +160,6 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-paso "6. nginx + certbot (proxy inverso con HTTPS para todos los proyectos)"
-sudo apt install -y nginx certbot python3-certbot-nginx
-
-# Ajustes comunes a todos los sitios. El map lo usan los sitios con WebSockets.
-sudo tee /etc/nginx/conf.d/spotit-proxy.conf >/dev/null <<'EOF'
-# Lo instala infra/ec2/configurar-ec2.sh. Común a todos los sitios del proxy.
-server_tokens off;
-
-map $http_upgrade $connection_upgrade {
-    default upgrade;
-    ''      close;
-}
-EOF
-
-# Peticiones por IP o con un dominio que no está configurado: se cierran sin respuesta, en
-# lugar de mostrar la página de bienvenida de nginx o el primer proyecto.
-sudo rm -f /etc/nginx/sites-enabled/default
-sudo tee /etc/nginx/sites-available/00-por-defecto.conf >/dev/null <<'EOF'
-# Lo instala infra/ec2/configurar-ec2.sh.
-server {
-    listen 80 default_server;
-    listen [::]:80 default_server;
-    server_name _;
-    return 444;
-}
-EOF
-sudo ln -sf /etc/nginx/sites-available/00-por-defecto.conf /etc/nginx/sites-enabled/00-por-defecto.conf
-sudo nginx -t
-sudo systemctl enable --now nginx
-sudo systemctl reload nginx
-# El paquete de certbot trae un timer de systemd que renueva los certificados dos veces al día
-# y recarga nginx. Se deja activo explícitamente.
-sudo systemctl enable --now certbot.timer
-
-if [ -n "${SITIOS:-}" ]; then
-	AGREGAR="$DIR_SCRIPT/../proxy/agregar-sitio.sh"
-	if [ -f "$AGREGAR" ]; then
-		for sitio in $SITIOS; do
-			IFS=: read -r dom puerto tamano ws <<<"$sitio"
-			bash "$AGREGAR" "$dom" "$puerto" "${tamano:-12m}" ${ws:+"$ws"} ||
-				echo "No se pudo publicar $dom; revisa el DNS y vuelve a correr agregar-sitio.sh."
-		done
-	else
-		echo "SITIOS definido, pero no está infra/proxy/agregar-sitio.sh junto a este script"
-		echo "(¿corrió como user data?). Clona el repo y usa agregar-sitio.sh para cada sitio."
-	fi
-fi
-
-# ---------------------------------------------------------------------------
 paso "Resumen"
 # IP pública por el servicio de metadatos de la instancia. IMDSv2 (con token) porque las
 # AMI nuevas lo exigen; si no responde, se muestra "desconocida".
@@ -196,9 +173,7 @@ echo "docker:         $(docker --version)"
 echo "docker compose: $(docker compose version)"
 echo "java:           $(java -version 2>&1 | head -n 1)"
 echo "jenkins:        $(jenkins --version 2>/dev/null || dpkg-query -W -f='${Version}' jenkins)"
-echo "nginx:          $(nginx -v 2>&1)"
-echo "certbot:        $(certbot --version 2>&1)"
-echo "renovación:     $(systemctl is-active certbot.timer) (certbot.timer)"
+echo "/tmp:           $(df -h /tmp | awk 'NR==2 {print $2 " (" $1 ")"}')"
 echo "swap:           $(swapon --show --noheadings | awk '{print $1, $3}')"
 echo "disco /:        $(df -h / | awk 'NR==2 {print $4 " libres de " $2}')"
 echo
@@ -214,8 +189,9 @@ else
 	echo "Contraseña inicial: aún no existe; luego: sudo cat $JENKINS_HOME/secrets/initialAdminPassword"
 fi
 echo
-echo "Siguiente:"
+echo "Siguiente (docs/despliegue.md):"
 echo "  1. Cierra la sesión SSH y vuelve a entrar para que $USUARIO use docker sin sudo."
-echo "  2. Apunta los subdominios de DuckDNS a $IP y publica cada uno:"
-echo "     sudo CERTBOT_EMAIL=tu@correo bash infra/proxy/agregar-sitio.sh <dominio> <puerto>"
-echo "  3. Configura Jenkins (docs/despliegue.md §5)."
+echo "  2. IP elástica asociada a esta instancia y el dominio de DuckDNS apuntando a ella."
+echo "  3. Proxy con HTTPS: copia infra/proxy/.env.example a infra/proxy/.env, rellénalo y corre"
+echo "     bash infra/proxy/proxy.sh iniciar   y después   bash infra/proxy/proxy.sh certificado"
+echo "  4. Jenkins: los dos pipelines (test y prod) y el webhook (docs/despliegue.md §7)."
