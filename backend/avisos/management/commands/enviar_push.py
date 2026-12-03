@@ -7,10 +7,11 @@ python manage.py enviar_push --loop   # sin parar, cada --intervalo segundos
 import signal
 import time
 
+from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db import close_old_connections
 
-from avisos.servicio import procesar_pendientes, purgar, push_activo
+from avisos.servicio import problema_subject, procesar_pendientes, purgar, push_activo
 
 PURGA_CADA_SEGUNDOS = 60 * 60
 
@@ -25,6 +26,8 @@ class Command(BaseCommand):
     def handle(self, *args, loop=False, intervalo=2.0, **options):
         if not push_activo():
             self.stderr.write("Push desactivado: faltan VAPID_* en el .env. Nada que enviar.")
+        elif problema := problema_subject(settings.VAPID_SUBJECT):
+            self.stderr.write(f"Aviso: VAPID_SUBJECT {problema}.")
         if not loop:
             enviados = procesar_pendientes() if push_activo() else 0
             purgados = purgar()

@@ -101,3 +101,8 @@ export async function prepararFoto(file: File): Promise<FotoPreparada> {
 
   return { blob: await aBlob(canvas), ancho, alto }
 }
+
+/** Hay cámara dentro de la app (getUserMedia; solo en contextos seguros: HTTPS o localhost). */
+export function hayCamaraWeb(): boolean {
+  return typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getUserMedia === 'function'
+}

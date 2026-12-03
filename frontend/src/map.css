@@ -784,15 +784,30 @@
     animation: none;
   }
 
+  /* relative: contiene a los .visually-hidden (absolutos) de cada fila; sin él escapan del
+     desplazamiento interno y estiran la página con un hueco en blanco. */
   .mapa__body--lista > :first-child {
-    position: static;
+    position: relative;
     min-height: 0;
     padding: 0 8px 0 0;
     border-top: 0;
   }
 
-  .map-list__wrap {
-    max-width: 640px;
+  /* Sin reporte abierto, la lista ocupa también la columna de la hoja. */
+  .mapa__body--lista > :only-child {
+    grid-column: 1 / -1;
+  }
+
+  /* Varias columnas de filas en pantallas anchas, en vez de una sola de 640 px a la izquierda. */
+  .map-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+    column-gap: 32px;
+  }
+
+  /* Su margen negativo hacía la hoja 4 px más ancha que su columna (barra horizontal). */
+  .sheet__close {
+    margin-right: 0;
   }
 
   .mapa__legend-btn {

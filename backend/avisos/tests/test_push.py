@@ -341,6 +341,17 @@ class EnvioTests(PushTestCase):
         )
         self.assertTrue(SuscripcionPush.objects.filter(pk=self.movil.pk).exists())
 
+    def test_el_error_guarda_el_motivo_del_servicio(self):
+        res = SimpleNamespace(status_code=403, headers={}, text='{"reason":"BadJwtToken"}')
+        self.webpush.side_effect = WebPushException("HTTP 403", response=res)
+
+        servicio.enviar(self.aviso())
+
+        self.assertEqual(
+            (self.aviso().estado, self.aviso().error),
+            (EstadoAviso.DESCARTADO, "http_403 BadJwtToken"),
+        )
+
     def test_purga_de_mas_de_7_dias(self):
         servicio.procesar_pendientes()
         viejo, nuevo = AvisoPush.objects.all()
@@ -388,3 +399,28 @@ class LineaDeTiempoTests(PushTestCase):
             f"/api/admin/reportes/{self.de_ana.pk}/nota/", {"nota_publica": "x"}, format="json"
         )
         self.assertEqual(response.status_code, 403)
+
+
+class DiagnosticoTests(PushTestCase):
+    def test_subject_valido(self):
+        for subject in ("mailto:equipo@gmail.com", "https://spotit.duckdns.org"):
+            with self.subTest(subject=subject):
+                self.assertIsNone(servicio.problema_subject(subject))
+
+    def test_subject_que_apple_rechaza(self):
+        for subject in (
+            "mailto:admin@spotit.test",
+            "mailto:admin@localhost",
+            "https://localhost:8080",
+            "mailto:admin@127.0.0.1",
+            "admin@gmail.com",
+            "",
+        ):
+            with self.subTest(subject=subject):
+                self.assertIsNotNone(servicio.problema_subject(subject))
+
+    @override_settings(VAPID_SUBJECT="mailto:admin@spotit.test")
+    def test_el_comando_avisa_del_subject(self):
+        errores = StringIO()
+        call_command("enviar_push", stdout=StringIO(), stderr=errores)
+        self.assertIn("VAPID_SUBJECT", errores.getvalue())
