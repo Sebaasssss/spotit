@@ -4,15 +4,15 @@
 # fuera (solo 22, 80, 443 y 8080), memoria, disco, el certificado compartido y el HTTPS de
 # cada dominio. Solo lee: no cambia nada.
 #
-# Uso (en la EC2):   sudo bash infra/ec2/revisar-instancia.sh
-#   Sin sudo funciona igual, salvo la sección del certificado.
-#   En local (Git Bash) también corre: lo que no exista (ss, systemctl, certbot) se salta con aviso.
+# Uso (en la EC2):   bash infra/ec2/revisar-instancia.sh   (con un usuario del grupo docker)
+#   En local (Git Bash) también corre: lo que no exista (ss, el proxy) se salta con aviso.
 #
 # Sale con 1 si encuentra un problema (algo publicado fuera de 127.0.0.1, un puerto del host
 # que no debería escuchar o un dominio sin HTTPS); con 0 si todo está bien.
 set -uo pipefail
 
-CERT_NOMBRE="${CERT_NOMBRE:-equipo}"
+DIR_PROXY="$(cd "$(dirname "${BASH_SOURCE[0]}")/../proxy" && pwd)"
+proxy=(docker compose --project-directory "$DIR_PROXY" -f "$DIR_PROXY/docker-compose.yml")
 # Puertos que pueden escuchar hacia fuera en el host: SSH, nginx (80/443) y Jenkins.
 PERMITIDOS_HOST="22 80 443 8080"
 problemas=0
@@ -74,19 +74,25 @@ fi
 titulo "Memoria por contenedor"
 docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}\t{{.MemPerc}}'
 
-titulo "Certificado compartido ($CERT_NOMBRE) y renovación"
+titulo "Proxy (nginx + certbot en Docker) y certificado"
 dominios=()
-if hay certbot && [ "$(id -u)" -eq 0 ]; then
-	salida="$(certbot certificates --cert-name "$CERT_NOMBRE" 2>/dev/null)"
-	echo "$salida" | sed -n 's/^ *\(Domains\|Expiry Date\):/\1:/p'
-	read -r -a dominios <<<"$(echo "$salida" | sed -n 's/^ *Domains: //p')"
-	[ "${#dominios[@]}" -gt 0 ] || mal "no existe el certificado $CERT_NOMBRE"
-	if hay systemctl; then
-		echo "certbot.timer: $(systemctl is-active certbot.timer)"
-		[ "$(systemctl is-active certbot.timer)" = active ] || mal "certbot.timer no está activo (no se renovará solo)"
+if [ -n "$("${proxy[@]}" ps -q nginx 2>/dev/null)" ]; then
+	"${proxy[@]}" ps
+	[ "$(docker inspect -f '{{.State.Running}}' "$("${proxy[@]}" ps -q nginx)")" = true ] ||
+		mal "el nginx del proxy no está corriendo"
+	if [ -n "$("${proxy[@]}" ps -q certbot)" ]; then
+		echo "Renovación: el servicio certbot corre (certbot renew cada 12 h)."
+	else
+		mal "el servicio certbot no corre: el certificado no se renovará solo (proxy.sh certificado)"
 	fi
+	salida="$("${proxy[@]}" run --rm --no-deps --entrypoint certbot certbot certificates 2>/dev/null || true)"
+	echo "$salida" | sed -n 's/^ *\(Certificate Name\|Domains\|Expiry Date\):/\1:/p'
+	read -r -a dominios <<<"$(echo "$salida" | sed -n 's/^ *Domains: //p' | head -n 1)"
+	[ "${#dominios[@]}" -gt 0 ] || mal "el proxy no tiene certificado (bash infra/proxy/proxy.sh certificado)"
+	[ "${#dominios[@]}" -le 1 ] || [ "$(echo "$salida" | grep -c 'Certificate Name')" -eq 1 ] ||
+		mal "hay más de un certificado: debe ser uno solo para todos los nombres"
 else
-	echo "Se salta: hace falta certbot y sudo (solo en la EC2)."
+	echo "El proxy no está levantado aquí (en la EC2: bash infra/proxy/proxy.sh iniciar)."
 fi
 
 if [ "${#dominios[@]}" -gt 0 ]; then

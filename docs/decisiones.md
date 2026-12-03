@@ -284,6 +284,22 @@ La rúbrica pide que todos los proyectos del equipo estén en la misma EC2, con 
 
 **`infra/ec2/revisar-instancia.sh`:** solo lee y deja evidencia para la rúbrica: proyectos de Compose, puertos publicados por contenedores (alerta si alguno no está en `127.0.0.1`), puertos que escucha el host (solo 22, 80, 443 y 8080), memoria, disco, el certificado compartido con su caducidad, `certbot.timer` y el HTTPS de cada dominio. Sale con 1 si encuentra un problema.
 
+## 2026-12-03 — Unidad 3 y aclaraciones del profe: un dominio, proxy en Docker y dos pipelines por repo
+
+Sustituye, donde se contradicen, las decisiones del 2026-12-01 sobre el proxy, los dominios y Jenkins. En clase se aclaró: **un solo dominio** (es una sola EC2), proxy con dos enrutamientos por proyecto (test y prod, ambos accesibles), **un repo independiente por integrante** en la misma EC2, **dos pipelines por repo** (uno a `test` y otro a `prod`) y **un solo webhook por repo**. El Notion de la unidad 3 añade la IP elástica, el `/tmp` de Jenkins y certbot en contenedor.
+
+**Un solo dominio, con un subnombre por proyecto y entorno.** `DOMINIO` (p. ej. `equipo.duckdns.org`) es el único dominio de DuckDNS del equipo; DuckDNS también resuelve sus subnombres, así que cada entorno tiene el suyo dentro de ese dominio: `spotit.DOMINIO`, `spotit-test.DOMINIO`, `<proyecto>.DOMINIO` y `<proyecto>-test.DOMINIO`, y la raíz muestra una portada con los enlaces. Se descartaron las rutas (`DOMINIO/spotit-test`): test y prod serían el mismo origen y compartirían cookies de sesión, almacenamiento sin conexión y service worker, y habría que reescribir la app para vivir bajo una subruta.
+
+**Proxy en Docker (`infra/proxy/`), como en el Notion.** nginx y certbot pasan del host a un compose propio (`-p proxy`): nginx con la red del host (escucha 80 y 443 y alcanza los proyectos en `127.0.0.1`), certbot con `certonly --webroot` para la emisión y un bucle de `certbot renew` cada 12 h; nginx recarga cada 6 h para tomar el certificado renovado. Las rutas viven en `rutas.txt` y `proxy.sh` genera la configuración (un bloque por nombre, portada, rechazo del TLS para nombres ajenos) y emite **un solo certificado con todos los nombres**. Se probó en local con un certificado autofirmado: rutas y portada por HTTP y HTTPS, redirección 301, `502` para un proyecto sin levantar, TLS rechazado para un nombre ajeno, cabecera `X-Forwarded-For` sobrescrita y el servicio de renovación corriendo. `configurar-ec2.sh` ya no instala nginx ni certbot en el host; `agregar-sitio.sh` y `quitar-sitio.sh` se retiraron.
+
+**Dos pipelines por repo y un webhook.** En lugar del job Multibranch, dos jobs de tipo *Pipeline* (`spotit-test` con `*/test` y `spotit-prod` con `*/prod`), «Pipeline script from SCM» con Git y el trigger «GitHub hook trigger for GITScm polling». Los dos usan el mismo `Jenkinsfile`, que toma el entorno de la rama que trajo el job y falla con cualquier otra; cada uno corre todas las pruebas y, si pasan, despliega su entorno. Un solo webhook por repo (`http://IP:8080/github-webhook/`, solo push, sin verificación SSL porque Jenkins va por HTTP) dispara el job cuya rama recibió el push. `develop` ya no tiene pipeline: se prueba en local antes de cada PR, y el pipeline de `test` repite todas las pruebas antes de desplegar.
+
+**EC2:** la IP elástica pasa a ser obligatoria (antes de DuckDNS) y `configurar-ec2.sh` monta `/tmp` como `tmpfs` de 2 GB con `/etc/systemd/system/tmp.mount` («configuración importante» del Notion: sin eso los ejecutores de Jenkins quedan offline).
+
+**`main` solo con la subida inicial.** La cláusula [7] pide que `main` tenga la subida inicial y ya no se toque, y `main` había recibido las Fases 1 a 5 con el flujo anterior. Se regresó con un push forzado al primer commit del repo (`44f3f3d chore: init con CLAUDE.md`) y la rama por defecto de GitHub pasó a `develop`. No se perdió nada: todo el historial sigue en `develop`, `test` y `prod`, y los PR de esas fases siguen registrados en GitHub.
+
+**Segundo proyecto:** la guía y sus plantillas pasan al mismo esquema (sus dos subnombres del dominio del equipo, sin DuckDNS propio; dos pipelines y un webhook en su repo).
+
 ## Pendientes
 
 - **Difuminar caras y placas automáticamente:** la moderación ya es posible a mano (ocultar desde el panel); falta detectar o difuminar caras y placas antes de mostrar las fotos.

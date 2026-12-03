@@ -48,7 +48,7 @@ esac
 # Reglas de la instancia compartida: nada publicado fuera de 127.0.0.1 (el proxy del host pone
 # el HTTPS), sin DEBUG y con el puerto y el dominio de este entorno.
 [ "$(valor_env HTTP_BIND)" = 127.0.0.1 ] ||
-	fallar "HTTP_BIND debe ser 127.0.0.1 en la EC2 (solo el nginx del host se publica)."
+	fallar "HTTP_BIND debe ser 127.0.0.1 en la EC2 (solo el proxy del equipo se publica)."
 case "$(valor_env DEBUG)" in
 	False | false | 0 | "") ;;
 	*) fallar "DEBUG debe ser False en la EC2." ;;

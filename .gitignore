@@ -32,3 +32,6 @@ playwright-report/
 
 # Prueba local del proxy (certificado autofirmado y bloque generado)
 infra/proxy/prueba-local/.generado/
+
+# Configuración y portada que genera infra/proxy/proxy.sh en la EC2
+infra/proxy/generado/
