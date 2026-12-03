@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useId, useRef, useState } from 'react'
-import { FotoNoValida, prepararFoto, type FotoPreparada } from '../../lib/foto'
+import { FotoNoValida, hayCamaraWeb, prepararFoto, type FotoPreparada } from '../../lib/foto'
 import { AlertIcon, CameraIcon, ImageIcon, Spinner } from '../Icons'
+import { CamaraDialogo } from './CamaraDialogo'
 
 type Props = {
   value: FotoPreparada | null
@@ -9,9 +10,10 @@ type Props = {
 }
 
 /**
- * Foto obligatoria. "Tomar foto" abre la cámara del sistema (`capture`) y "Elegir de la
- * galería" el selector de archivos: ninguno pide permiso de cámara a la web, y la galería
- * funciona aunque la persona haya bloqueado la cámara.
+ * Foto obligatoria. "Tomar foto" abre la cámara dentro de la app, que pide el permiso de cámara
+ * en ese momento (CamaraDialogo); sin getUserMedia, o si la persona lo prefiere tras negar el
+ * permiso, usa la cámara del sistema (`capture`). "Elegir de la galería" abre el selector de
+ * archivos y funciona aunque la cámara esté bloqueada.
  */
 export const PhotoPicker = forwardRef<HTMLButtonElement, Props>(function PhotoPicker(
   { value, onChange, error },
@@ -23,6 +25,7 @@ export const PhotoPicker = forwardRef<HTMLButtonElement, Props>(function PhotoPi
   const [procesando, setProcesando] = useState(false)
   const [errorLocal, setErrorLocal] = useState<string | null>(null)
   const [preview, setPreview] = useState<string | null>(null)
+  const [camaraAbierta, setCamaraAbierta] = useState(false)
 
   useEffect(() => {
     if (!value) return
@@ -34,7 +37,10 @@ export const PhotoPicker = forwardRef<HTMLButtonElement, Props>(function PhotoPi
   const elegir = async (input: HTMLInputElement | null) => {
     const file = input?.files?.[0]
     if (input) input.value = '' // permite volver a elegir el mismo archivo
-    if (!file) return
+    if (file) await usarArchivo(file)
+  }
+
+  const usarArchivo = async (file: File) => {
     setProcesando(true)
     setErrorLocal(null)
     try {
@@ -66,7 +72,7 @@ export const PhotoPicker = forwardRef<HTMLButtonElement, Props>(function PhotoPi
           ref={ref}
           type="button"
           className="btn btn--secondary"
-          onClick={() => camara.current?.click()}
+          onClick={() => (hayCamaraWeb() ? setCamaraAbierta(true) : camara.current?.click())}
           disabled={procesando}
         >
           <CameraIcon size={20} />
@@ -102,6 +108,17 @@ export const PhotoPicker = forwardRef<HTMLButtonElement, Props>(function PhotoPi
         aria-hidden="true"
         data-testid="foto-galeria"
         onChange={(e) => void elegir(e.currentTarget)}
+      />
+
+      <CamaraDialogo
+        abierto={camaraAbierta}
+        onCerrar={() => setCamaraAbierta(false)}
+        onFoto={(file) => {
+          setCamaraAbierta(false)
+          void usarArchivo(file)
+        }}
+        onCamaraSistema={() => camara.current?.click()}
+        onGaleria={() => galeria.current?.click()}
       />
 
       {procesando && (
