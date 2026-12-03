@@ -4,9 +4,11 @@ El texto aparece en la pantalla de bloqueo, así que es sobrio: nunca lleva la n
 la categoría ni la descripción, y un reporte oculto solo genera un aviso genérico.
 """
 
+import ipaddress
 import json
 import logging
 from datetime import timedelta
+from urllib.parse import urlparse
 
 from django.conf import settings
 from django.db import transaction
@@ -24,6 +26,33 @@ GENERICO = "Hay novedades en tu reporte."
 
 def push_activo() -> bool:
     return bool(settings.VAPID_PUBLIC_KEY and settings.VAPID_PRIVATE_KEY and settings.VAPID_SUBJECT)
+
+
+# Dominios que no existen en internet. Apple (web.push.apple.com) rechaza con 403 BadJwtToken
+# un VAPID_SUBJECT con ellos, así que en un iPhone ningún aviso llega.
+_DOMINIOS_NO_PUBLICOS = (".test", ".local", ".localhost", ".example", ".invalid", ".internal")
+
+
+def problema_subject(subject: str) -> str | None:
+    """Por qué VAPID_SUBJECT no sirve para todos los servicios de push, o None si está bien."""
+    subject = (subject or "").strip()
+    if subject.startswith("mailto:"):
+        dominio = subject.removeprefix("mailto:").rpartition("@")[2]
+    elif subject.startswith("https://"):
+        dominio = urlparse(subject).hostname or ""
+    else:
+        return "debe empezar con mailto: o https://"
+    dominio = dominio.lower().rstrip(".")
+    try:
+        ipaddress.ip_address(dominio)
+        return f"usa una IP ({dominio}); pon un correo o un dominio real"
+    except ValueError:
+        pass
+    if not dominio or "." not in dominio or dominio == "localhost":
+        return f"el dominio «{dominio}» no es público; pon un correo o un dominio real"
+    if dominio.endswith(_DOMINIOS_NO_PUBLICOS):
+        return f"el dominio «{dominio}» no existe en internet; Apple rechaza estos avisos (403)"
+    return None
 
 
 def texto_del_aviso(evento) -> str | None:
@@ -100,6 +129,20 @@ def _webpush(**kwargs):
     return webpush(**kwargs)
 
 
+def _motivo(respuesta) -> str:
+    """El motivo que da el servicio de push (Apple: {"reason": "BadJwtToken"}), en una línea."""
+    texto = (getattr(respuesta, "text", "") or "").strip() if respuesta is not None else ""
+    if not texto:
+        return ""
+    try:
+        datos = json.loads(texto)
+    except ValueError:
+        datos = None
+    if isinstance(datos, dict) and isinstance(datos.get("reason"), str):
+        texto = datos["reason"]
+    return " ".join(texto.split())[:120]
+
+
 def _retry_after(respuesta) -> int | None:
     valor = getattr(respuesta, "headers", {}).get("Retry-After") if respuesta is not None else None
     return int(valor) if valor and str(valor).isdigit() else None
@@ -153,7 +196,9 @@ def enviar(aviso: AvisoPush) -> str:
         return resultado
 
     aviso.intentos += 1
-    aviso.error = f"http_{status}" if status else "red"
+    motivo = _motivo(respuesta)
+    aviso.error = (f"http_{status} {motivo}" if motivo else f"http_{status}") if status else "red"
+    aviso.error = aviso.error[: AvisoPush._meta.get_field("error").max_length]
     if resultado == _Resultado.REINTENTAR and aviso.intentos < settings.PUSH["MAX_INTENTOS"]:
         esperas = settings.PUSH["ESPERAS_SEGUNDOS"]
         espera = _retry_after(respuesta) or esperas[min(aviso.intentos, len(esperas)) - 1]
@@ -166,7 +211,12 @@ def enviar(aviso: AvisoPush) -> str:
             )
             return resultado
     _cerrar(aviso, EstadoAviso.DESCARTADO, aviso.error)
-    logger.warning("push.descartado aviso=%s error=%s", aviso.pk, aviso.error)
+    logger.warning(
+        "push.descartado aviso=%s status=%s motivo=%s",
+        aviso.pk,
+        status,
+        motivo or "(sin detalle)",
+    )
     return _Resultado.DESCARTAR
 
 
