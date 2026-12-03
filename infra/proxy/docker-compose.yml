@@ -1,0 +1,55 @@
+# Proxy inverso del equipo: un solo nginx con HTTPS delante de todos los proyectos de la EC2,
+# y certbot para emitir y renovar el certificado (el método de la materia: certonly --webroot y
+# un bucle de `certbot renew` cada 12 h). Lo maneja infra/proxy/proxy.sh; ver docs/despliegue.md §5.
+#
+#   https://DOMINIO                 → portada con los enlaces a todos los proyectos
+#   https://spotit.DOMINIO          → 127.0.0.1:8081 (SpotIt prod)
+#   https://spotit-test.DOMINIO     → 127.0.0.1:8082 (SpotIt test)
+#   https://<proyecto>.DOMINIO      → 127.0.0.1:8091 (segundo proyecto, prod)
+#   https://<proyecto>-test.DOMINIO → 127.0.0.1:8092 (segundo proyecto, test)
+#
+# Un solo dominio de DuckDNS para todo el equipo (DuckDNS resuelve también sus subnombres) y un
+# solo certificado con todos los nombres. Las rutas viven en rutas.txt.
+name: proxy
+
+services:
+  nginx:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    # Red del host: escucha 80 y 443 directamente y alcanza los proyectos, que solo publican su
+    # puerto en 127.0.0.1 (nada de un proyecto queda expuesto fuera del host).
+    network_mode: host
+    volumes:
+      - ./generado/conf.d:/etc/nginx/conf.d:ro
+      - ./generado/portada:/usr/share/nginx/portada:ro
+      - certificados:/etc/letsencrypt:ro
+      - acme:/var/www/certbot:ro
+    # Recarga la configuración cada 6 h para tomar el certificado que certbot haya renovado.
+    command:
+      - /bin/sh
+      - -c
+      - "while :; do sleep 6h & wait $${!}; nginx -s reload; done & exec nginx -g 'daemon off;'"
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD", "nginx", "-t", "-q"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+
+  # Renueva solo: intenta cada 12 h y certbot renueva cuando faltan menos de 30 días.
+  # La primera emisión la hace `proxy.sh certificado` (certonly --webroot).
+  certbot:
+    image: certbot/certbot:latest
+    restart: unless-stopped
+    volumes:
+      - certificados:/etc/letsencrypt
+      - acme:/var/www/certbot
+    entrypoint:
+      - /bin/sh
+      - -c
+      - "trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done"
+    mem_limit: 128m
+
+volumes:
+  certificados:
+  acme:
