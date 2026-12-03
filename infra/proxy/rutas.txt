@@ -1,0 +1,16 @@
+# Rutas del proxy: un subnombre del dominio del equipo por proyecto y entorno.
+# Formato (separado por espacios):
+#   <subnombre> <puerto en 127.0.0.1> <tamaño máximo de subida> <ws|-> <nombre visible…>
+#   - subnombre: queda como https://<subnombre>.DOMINIO
+#   - ws: «ws» si el proyecto usa WebSockets; «-» si no
+#   - nombre visible: el texto del enlace en la portada (https://DOMINIO)
+# Después de cambiar este archivo: `bash infra/proxy/proxy.sh certificado` (si hay un nombre
+# nuevo, el certificado se vuelve a emitir con todos) o `bash infra/proxy/proxy.sh recargar`.
+
+spotit       8081  12m  -  SpotIt (producción)
+spotit-test  8082  12m  -  SpotIt (pruebas)
+
+# Segundo proyecto: quitar el «#» y cambiar <proyecto> por su nombre corto cuando entregue
+# el formulario (infra/segundo-proyecto/DATOS-PARA-LA-INSTANCIA.md).
+# <proyecto>       8091  12m  -  <Nombre visible> (producción)
+# <proyecto>-test  8092  12m  -  <Nombre visible> (pruebas)

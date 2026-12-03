@@ -1,0 +1,89 @@
+# PLANTILLA — copiar a la raíz del repo del proyecto como docker-compose.yml.
+# Ver infra/segundo-proyecto/GUIA.md. Cambiar todo lo marcado con CAMBIAR.
+#
+# Arquitectura (la misma que SpotIt, ver su docker-compose.yml):
+#   frontend (alias web)  → único servicio con puerto publicado, y solo en 127.0.0.1.
+#                           Sirve la interfaz y hace proxy de /api al backend (un solo origen).
+#   backend  (alias api)  → API. Nunca publica puertos.
+#   db       (alias basedatos) → base de datos en una red internal: sin salida ni puertos.
+#
+# En la instancia hay un proyecto de Compose por entorno: `docker compose -p <proyecto>-test`
+# y `-p <proyecto>-prod`. Compose antepone ese nombre a redes, volúmenes y contenedores, así
+# que NUNCA se fijan nombres a mano (sin container_name, sin `name:` en redes ni volúmenes).
+name: CAMBIAR-proyecto
+
+services:
+  db:
+    # CAMBIAR si se usa otra base. MySQL: image mysql:8.4, variables MYSQL_*, datos en
+    # /var/lib/mysql y healthcheck ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"].
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:?Define DB_USER en .env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Define DB_PASSWORD en .env}
+      POSTGRES_DB: ${DB_NAME:?Define DB_NAME en .env}
+    volumes:
+      - datos:/var/lib/postgresql/data
+    networks:
+      datos:
+        aliases: [basedatos]
+    mem_limit: ${DB_MEM:-128m}
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  backend:
+    build: ./backend # CAMBIAR si el código del backend está en otra carpeta
+    restart: unless-stopped
+    env_file: .env
+    networks:
+      publica:
+        aliases: [api]
+      datos: {}
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: ${BACKEND_MEM:-160m}
+    healthcheck:
+      # CAMBIAR: un comando que exista dentro de la imagen y consulte la ruta de salud.
+      #   Node:   ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/salud').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      #   Python: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/salud/').status==200 else 1)"]
+      #   Java/otros con curl o wget instalados: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/api/salud"]
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/api/salud"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  frontend:
+    build: ./frontend # CAMBIAR si el código del frontend está en otra carpeta
+    restart: unless-stopped
+    networks:
+      publica:
+        aliases: [web]
+    depends_on:
+      backend:
+        condition: service_healthy
+    mem_limit: ${FRONTEND_MEM:-32m}
+    # El ÚNICO puerto publicado. En la instancia: 127.0.0.1 y 8091 (prod) u 8092 (test).
+    # El 8080 de la derecha es el puerto donde escucha el servidor web dentro del contenedor
+    # (CAMBIAR si escucha en otro; debe ser un usuario sin root, así que no puede ser el 80).
+    ports:
+      - "${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:?Define HTTP_PORT en .env}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+networks:
+  publica: {}
+  datos:
+    internal: true
+
+volumes:
+  datos:

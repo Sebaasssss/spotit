@@ -1,18 +1,42 @@
 # Servicios base de SpotIt: iguales en local y en AWS (EC2).
 # Lo exclusivo de desarrollo va en docker-compose.override.yml.
 # Toda la configuración llega desde .env (copiar .env.example).
+#
+# En la EC2 hay un proyecto por entorno (`docker compose -p spotit-test` y `-p spotit-prod`),
+# cada uno con su .env. Solo el frontend publica un puerto, y solo en 127.0.0.1: el nginx del
+# host (infra/proxy/) pone el HTTPS delante de todos los proyectos. Ver docs/despliegue.md.
+#
+# Redes:
+#   spotit-publica  frontend (web) ↔ backend (api); push-worker. Tiene salida a internet.
+#   spotit-datos    backend, push-worker ↔ db (basedatos). internal: sin salida ni puertos al host.
+# Los alias (web, api, basedatos) son los mismos que usa infra/docker-manual.sh.
+#
+# Memoria: cada servicio tiene un tope (mem_limit) que se ajusta por entorno en el .env. Los
+# valores por defecto son holgados para desarrollo; los de la EC2 están en docs/despliegue.md.
 name: spotit
 
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
+    # Por defecto, los valores de fábrica de Postgres. En la EC2 se bajan para que quepan
+    # dos entornos y otro proyecto en 2 GB (DB_SHARED_BUFFERS y DB_MAX_CONNECTIONS).
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${DB_SHARED_BUFFERS:-128MB}
+      - -c
+      - max_connections=${DB_MAX_CONNECTIONS:-100}
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?Define POSTGRES_USER en .env}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
       POSTGRES_DB: ${POSTGRES_DB:?Define POSTGRES_DB en .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
+    networks:
+      spotit-datos:
+        aliases: [basedatos]
+    mem_limit: ${DB_MEM:-512m}
     # Dar tiempo a Postgres para cerrar limpio; si se le mata, el siguiente arranque
     # hace recuperación y puede tardar más de un minuto.
     stop_grace_period: 30s
@@ -34,15 +58,42 @@ services:
       MEDIA_X_ACCEL: "True"
     volumes:
       - media:/app/media
+    # En las dos redes: recibe a nginx por "api" y llega a la base por "basedatos".
+    networks:
+      spotit-publica:
+        aliases: [api]
+      spotit-datos:
+        aliases: [api]
     depends_on:
       db:
         condition: service_healthy
+    # gunicorn usa ~70 MB por worker (WEB_CONCURRENCY) más el proceso maestro.
+    mem_limit: ${BACKEND_MEM:-768m}
     healthcheck:
       test: ["CMD", "python", "healthcheck.py"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 20s
+
+  # Envía los avisos push encolados (bandeja AvisoPush). Misma imagen que el backend, sin
+  # migrar: espera a que el backend esté sano (él aplica las migraciones al arrancar).
+  push-worker:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    entrypoint: ["python", "manage.py"]
+    command: ["enviar_push", "--loop"]
+    # spotit-datos para la base; spotit-publica porque necesita salida a internet para
+    # llegar a los servicios de push (una red internal no la tiene).
+    networks:
+      - spotit-datos
+      - spotit-publica
+    depends_on:
+      backend:
+        condition: service_healthy
+    mem_limit: ${WORKER_MEM:-256m}
+    stop_grace_period: 15s
 
   frontend:
     build:
@@ -54,17 +105,30 @@ services:
     volumes:
       # Solo lectura: nginx sirve las fotos, nunca las escribe.
       - media:/srv/media:ro
+    networks:
+      spotit-publica:
+        aliases: [web]
     depends_on:
       backend:
         condition: service_healthy
-    # Único servicio expuesto al exterior.
+    mem_limit: ${FRONTEND_MEM:-128m}
+    # En local: 0.0.0.0:8080. En la EC2: HTTP_BIND=127.0.0.1 y un puerto por entorno
+    # (8081 prod, 8082 test); el proxy del equipo (infra/proxy/) lo publica por 443.
     ports:
-      - "${HTTP_PORT:-8080}:8080"
+      - "${HTTP_BIND:-0.0.0.0}:${HTTP_PORT:-8080}:8080"
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/"]
       interval: 30s
       timeout: 5s
       retries: 3
+
+# Sin `name:` fijo: Compose les antepone el proyecto (spotit-prod_spotit-publica…). Así cada
+# entorno y el compose de CI (-p spotit-ci-N) tienen sus propias redes y su "basedatos" nunca
+# se mezcla con el de otro entorno.
+networks:
+  spotit-publica:
+  spotit-datos:
+    internal: true
 
 volumes:
   pgdata:

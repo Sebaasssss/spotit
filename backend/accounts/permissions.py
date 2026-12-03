@@ -8,7 +8,7 @@ Uso:
 
 from rest_framework.permissions import BasePermission
 
-from .models import Rol
+from .models import ROLES_ADMIN, Rol
 
 
 def _rol(request):
@@ -19,10 +19,21 @@ def _rol(request):
 
 
 class IsAdministrador(BasePermission):
+    """Administrador o superadmin (el superadmin puede todo lo del administrador)."""
+
     message = "Solo un administrador puede hacer esto."
 
     def has_permission(self, request, view):
-        return _rol(request) == Rol.ADMINISTRADOR
+        return _rol(request) in ROLES_ADMIN
+
+
+class IsSuperadmin(BasePermission):
+    """Catálogos y gestión de usuarios."""
+
+    message = "Solo un superadministrador puede hacer esto."
+
+    def has_permission(self, request, view):
+        return _rol(request) == Rol.SUPERADMIN
 
 
 class IsCiudadano(BasePermission):
@@ -44,7 +55,7 @@ class IsOwnerOrAdministrador(BasePermission):
         return _rol(request) is not None
 
     def has_object_permission(self, request, view, obj):
-        if _rol(request) == Rol.ADMINISTRADOR:
+        if _rol(request) in ROLES_ADMIN:
             return True
         field = getattr(view, "owner_field", self.default_owner_field)
         owner_id = getattr(obj, f"{field}_id", None)

@@ -9,15 +9,38 @@ from django.core.validators import (
 )
 from django.db import models
 from django.utils import timezone
+from django.utils.text import slugify
 
-from accounts.models import Rol
+from accounts.models import ROLES_ADMIN, Rol
 
 DESCRIPCION_MIN = 10
 DESCRIPCION_MAX = 1000
 
 
+SLUG_MAX = 40
+
+
+def slug_unico(nombre: str, *, excluir_pk=None) -> str:
+    """Slug para una categoría nueva: sin acentos ni símbolos («Baño» → «bano») y único: si ya
+    existe, se añade -2, -3… («Bano» después de «Baño» → «bano-2»)."""
+    base = slugify(nombre)[: SLUG_MAX - 4].strip("-") or "categoria"
+    existentes = set(
+        Categoria.objects.filter(slug__startswith=base)
+        .exclude(pk=excluir_pk)
+        .values_list("slug", flat=True)
+    )
+    if base not in existentes:
+        return base
+    n = 2
+    while f"{base}-{n}" in existentes:
+        n += 1
+    return f"{base}-{n}"
+
+
 class Categoria(models.Model):
-    """Tipo de incidencia. Se gestiona desde el admin; desactivarla la oculta del formulario."""
+    """Tipo de incidencia. La gestiona el superadmin desde el panel; desactivarla la oculta del
+    formulario. El slug no cambia nunca: lo usan los reportes pendientes de la cola sin conexión
+    y los enlaces de los filtros."""
 
     nombre = models.CharField("nombre", max_length=80, unique=True)
     slug = models.SlugField("identificador", max_length=40, unique=True)
@@ -29,6 +52,9 @@ class Categoria(models.Model):
     )
     orden = models.PositiveSmallIntegerField("orden", default=0)
     activa = models.BooleanField("activa", default=True)
+    # Cuándo se desactivó. Un reporte guardado sin conexión antes de este momento se acepta
+    # aunque la categoría ya no esté activa (ver ReporteCrearSerializer).
+    desactivada_en = models.DateTimeField("desactivada el", null=True, blank=True, editable=False)
 
     class Meta:
         verbose_name = "categoría"
@@ -37,6 +63,16 @@ class Categoria(models.Model):
 
     def __str__(self):
         return self.nombre
+
+    def save(self, *args, **kwargs):
+        if self.activa:
+            self.desactivada_en = None
+        elif self.desactivada_en is None:
+            self.desactivada_en = timezone.now()
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None and "activa" in update_fields:
+            kwargs["update_fields"] = {*update_fields, "desactivada_en"}
+        super().save(*args, **kwargs)
 
 
 class Estado(models.TextChoices):
@@ -124,6 +160,23 @@ class Reporte(models.Model):
         editable=False,
         help_text="La genera el teléfono al guardar el reporte; repetir el envío no lo duplica.",
     )
+    # Moderación suave y reversible: un reporte oculto no sale en listas ni en el mapa y su
+    # foto solo la ven administradores. No se borra ningún archivo.
+    oculto = models.BooleanField("oculto", default=False, db_index=True)
+    oculto_motivo = models.TextField(
+        "motivo para ocultarlo",
+        blank=True,
+        help_text="Interno: lo ven solo los administradores, nunca el autor.",
+    )
+    oculto_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="ocultado por",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    oculto_en = models.DateTimeField("ocultado el", null=True, blank=True)
 
     class Meta:
         verbose_name = "reporte"
@@ -145,6 +198,12 @@ class Reporte(models.Model):
     def __str__(self):
         return f"#{self.pk} {self.categoria} ({self.get_estado_display()})"
 
+    def visible_para(self, user) -> bool:
+        """Oculto: solo lo ven su autor (marcado como oculto) y los administradores."""
+        if not self.oculto:
+            return True
+        return self.es_de(user) or getattr(user, "rol", None) in ROLES_ADMIN
+
     def es_de(self, user) -> bool:
         return bool(user and user.is_authenticated and self.autor_id == user.pk)
 
@@ -164,6 +223,8 @@ class Reporte(models.Model):
             return "Solo un ciudadano puede votar."
         if self.es_de(user):
             return "No puedes votar tu propio reporte."
+        if self.oculto:
+            return "Este reporte no está disponible."
         if not self.votos_abiertos():
             return "Este reporte ya está resuelto: los votos están cerrados."
         return None
@@ -193,3 +254,56 @@ class Voto(models.Model):
 
     def __str__(self):
         return f"Voto en #{self.reporte_id}"
+
+
+class TipoEvento(models.TextChoices):
+    ESTADO = "estado", "Cambio de estado"
+    OCULTAR = "ocultar", "Ocultado"
+    MOSTRAR = "mostrar", "Vuelto a mostrar"
+    NOTA = "nota", "Nota pública"
+
+
+NOTA_PUBLICA_MAX = 500
+MOTIVO_MIN = 5
+MOTIVO_MAX = 500
+
+
+class EventoReporte(models.Model):
+    """Historial de un reporte: cambios de estado y moderación, quién y cuándo.
+
+    - `nota_publica`: la ve el ciudadano en la línea de tiempo de su reporte.
+    - `motivo`: interno (al ocultar); solo lo ven los administradores.
+    - `admin`: nunca se muestra al ciudadano.
+    """
+
+    reporte = models.ForeignKey(
+        Reporte, verbose_name="reporte", on_delete=models.CASCADE, related_name="eventos"
+    )
+    tipo = models.CharField("tipo", max_length=10, choices=TipoEvento.choices)
+    estado_anterior = models.CharField(
+        "estado anterior", max_length=12, choices=Estado.choices, blank=True
+    )
+    estado_nuevo = models.CharField(
+        "estado nuevo", max_length=12, choices=Estado.choices, blank=True
+    )
+    nota_publica = models.TextField(
+        "nota pública", blank=True, validators=[MaxLengthValidator(NOTA_PUBLICA_MAX)]
+    )
+    motivo = models.TextField("motivo interno", blank=True)
+    # SET_NULL: el historial sobrevive aunque se borre la cuenta del administrador.
+    admin = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="administrador",
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="+",
+    )
+    creado = models.DateTimeField("fecha", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "evento del reporte"
+        verbose_name_plural = "historial de reportes"
+        ordering = ["creado", "id"]
+
+    def __str__(self):
+        return f"{self.get_tipo_display()} en #{self.reporte_id}"

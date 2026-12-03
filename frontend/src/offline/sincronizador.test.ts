@@ -5,7 +5,7 @@ import { ApiError, NetworkError } from '../api/client'
 import type { Reporte } from '../api/reportes'
 import { clasificar, espera } from './clasificar'
 import { cerrarParaPruebas, cola, ColaLlena, TOPE_PENDIENTES, type Pendiente } from './cola'
-import { crearSincronizador, type Dependencias } from './sincronizador'
+import { crearSincronizador, datosDelPendiente, type Dependencias } from './sincronizador'
 
 const ANA = 1
 const BETO = 2
@@ -310,6 +310,24 @@ describe('sincronizador', () => {
     s.detener()
   })
 
+  it('si su categoría ya no está disponible, queda en «No se envió» con el motivo y no se borra', async () => {
+    await cola.agregar(pendiente('a'))
+    const s = nuevo(async () => {
+      throw new ApiError(400, 'x', {
+        categoria: ['La categoría «Baches y pavimento» ya no está disponible. Elige otra.'],
+      })
+    })
+
+    await s.setUsuario(ANA)
+
+    expect(await cola.obtener('a')).toMatchObject({
+      estado: 'error',
+      error: 'La categoría «Baches y pavimento» ya no está disponible. Elige otra.',
+    })
+    expect(await cola.contar(ANA)).toBe(1)
+    s.detener()
+  })
+
   it('un pendiente en error no se reenvía solo, pero sí con "Reintentar"', async () => {
     await cola.agregar(pendiente('a', { estado: 'error', error: 'x' }))
     const enviar = vi.fn(async () => reporte(1))
@@ -451,5 +469,17 @@ describe('guardarYEnviar (formulario)', () => {
 
     await expect(s.guardarYEnviar(ANA, datos, foto())).rejects.toBeInstanceOf(ColaLlena)
     s.detener()
+  })
+})
+
+describe('datos que se envían por un pendiente', () => {
+  it('incluyen cuándo se guardó en el teléfono y no el nombre de la categoría', () => {
+    const guardado = Date.UTC(2026, 11, 1, 15, 30)
+    const enviados = datosDelPendiente(pendiente('a', { creado: guardado }))
+
+    expect(enviados.creado_en).toBe('2026-12-01T15:30:00.000Z')
+    expect(enviados.categoria).toBe('baches-y-pavimento')
+    expect(enviados).not.toHaveProperty('categoriaNombre')
+    expect(enviados.foto).toBeInstanceOf(Blob)
   })
 })

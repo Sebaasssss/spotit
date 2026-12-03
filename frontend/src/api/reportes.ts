@@ -42,6 +42,19 @@ export type Reporte = {
   votado: boolean
   /** Puede votar o quitar su voto (no es suyo, no está resuelto y es ciudadano). */
   puede_votar: boolean
+  /** Oculto por moderación: solo lo ve su autor (sin foto ni motivo). */
+  oculto: boolean
+  /** Línea de tiempo (solo en el detalle): sin quién lo hizo ni el motivo interno. */
+  historial?: EventoPublico[]
+}
+
+export type EventoPublico = {
+  tipo: 'estado' | 'ocultar' | 'mostrar' | 'nota'
+  estado_anterior: EstadoReporte | ''
+  estado_nuevo: EstadoReporte | ''
+  estado_nuevo_display: string
+  nota_publica: string
+  fecha: string
 }
 
 /** Lo mínimo para dibujar un reporte en el mapa general (sin fotos ni descripción). */
@@ -74,6 +87,9 @@ export type NuevoReporte = {
   longitud: number
   precision_m: number | null
   origen_ubicacion: OrigenUbicacion
+  /** Cuándo se guardó en el teléfono (ISO). Con él, el servidor acepta una categoría que se
+   * desactivó mientras el reporte esperaba en la cola sin conexión. */
+  creado_en?: string
 }
 
 export const DESCRIPCION_MIN = 10
@@ -130,6 +146,7 @@ function aFormData(datos: NuevoReporte): FormData {
   form.append('longitud', datos.longitud.toFixed(7))
   if (datos.precision_m != null) form.append('precision_m', String(Math.round(datos.precision_m)))
   form.append('origen_ubicacion', datos.origen_ubicacion)
+  if (datos.creado_en) form.append('creado_en', datos.creado_en)
   return form
 }
 

@@ -1,6 +1,8 @@
+from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from rest_framework import serializers
 
 from .images import FotoInvalida, procesar_foto
@@ -10,8 +12,10 @@ from .models import (
     TRANSICIONES,
     Categoria,
     Estado,
+    EventoReporte,
     OrigenUbicacion,
     Reporte,
+    TipoEvento,
 )
 from .storage import foto_url
 
@@ -56,6 +60,7 @@ class ReporteSerializer(serializers.ModelSerializer):
             "votos",
             "votado",
             "puede_votar",
+            "oculto",
         )
         read_only_fields = fields
 
@@ -63,11 +68,12 @@ class ReporteSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         return getattr(request, "user", None)
 
+    # La foto de un reporte oculto no se entrega fuera del panel (ni a su autor).
     def get_foto_url(self, obj):
-        return foto_url(self.context.get("request"), obj, "completa")
+        return "" if obj.oculto else foto_url(self.context.get("request"), obj, "completa")
 
     def get_miniatura_url(self, obj):
-        return foto_url(self.context.get("request"), obj, "miniatura")
+        return "" if obj.oculto else foto_url(self.context.get("request"), obj, "miniatura")
 
     def get_es_mio(self, obj):
         return obj.es_de(self._user())
@@ -93,11 +99,55 @@ class ReporteSerializer(serializers.ModelSerializer):
         return obj.motivo_sin_voto(self._user()) is None
 
 
+class EventoPublicoSerializer(serializers.ModelSerializer):
+    """Entrada de la línea de tiempo que ve el ciudadano: sin quién lo hizo ni el motivo."""
+
+    fecha = serializers.DateTimeField(source="creado")
+    estado_nuevo_display = serializers.CharField(source="get_estado_nuevo_display")
+
+    class Meta:
+        model = EventoReporte
+        fields = (
+            "tipo",
+            "estado_anterior",
+            "estado_nuevo",
+            "estado_nuevo_display",
+            "nota_publica",
+            "fecha",
+        )
+        read_only_fields = fields
+
+
+class ReporteDetalleSerializer(ReporteSerializer):
+    """Detalle con la línea de tiempo. Ocultar y mostrar solo los ve el autor."""
+
+    historial = serializers.SerializerMethodField()
+
+    class Meta(ReporteSerializer.Meta):
+        fields = (*ReporteSerializer.Meta.fields, "historial")
+        read_only_fields = fields
+
+    def get_historial(self, obj):
+        eventos = obj.eventos.all()
+        if not obj.es_de(self._user()):
+            eventos = [e for e in eventos if e.tipo in (TipoEvento.ESTADO, TipoEvento.NOTA)]
+        return EventoPublicoSerializer(eventos, many=True).data
+
+
+# Un reporte guardado sin conexión puede llegar días después; más atrás que esto, su fecha de
+# creación no se tiene en cuenta (ni una fecha del futuro: el reloj del teléfono puede fallar).
+CREADO_EN_MAX_ATRAS = timedelta(days=30)
+CREADO_EN_MAX_ADELANTE = timedelta(minutes=10)
+
+
 class _ReporteEscrituraBase(serializers.ModelSerializer):
+    # Todas las categorías, también las inactivas: si se aceptan lo decide `_validar_categoria`.
     categoria = serializers.SlugRelatedField(
         slug_field="slug",
-        queryset=Categoria.objects.filter(activa=True),
-        error_messages={"does_not_exist": "Elige una categoría de la lista."},
+        queryset=Categoria.objects.all(),
+        error_messages={
+            "does_not_exist": "Esa categoría ya no existe. Elige otra de la lista.",
+        },
     )
     descripcion = serializers.CharField(
         min_length=DESCRIPCION_MIN,
@@ -155,7 +205,27 @@ class _ReporteEscrituraBase(serializers.ModelSerializer):
         except FotoInvalida as exc:
             raise serializers.ValidationError(str(exc)) from exc
 
+    def _validar_categoria(self, categoria, creado_en=None):
+        """Una categoría inactiva solo se acepta si el reporte ya la tenía (edición) o si se
+        guardó en el teléfono antes de que se desactivara (cola sin conexión)."""
+        if categoria.activa:
+            return
+        if self.instance is not None and self.instance.categoria_id == categoria.pk:
+            return
+        if creado_en and categoria.desactivada_en and creado_en < categoria.desactivada_en:
+            return
+        raise serializers.ValidationError(
+            {"categoria": [f"La categoría «{categoria.nombre}» ya no está disponible. Elige otra."]}
+        )
+
     def validate(self, attrs):
+        creado_en = attrs.pop("creado_en", None)
+        if creado_en is not None:
+            ahora = timezone.now()
+            if not (ahora - CREADO_EN_MAX_ATRAS <= creado_en <= ahora + CREADO_EN_MAX_ADELANTE):
+                creado_en = None
+        if "categoria" in attrs:
+            self._validar_categoria(attrs["categoria"], creado_en)
         if attrs.get("origen_ubicacion") == OrigenUbicacion.MANUAL:
             attrs["precision_m"] = None  # la precisión del GPS no describe un punto movido a mano
         return attrs
@@ -167,6 +237,13 @@ class _ReporteEscrituraBase(serializers.ModelSerializer):
 
 
 class ReporteCrearSerializer(_ReporteEscrituraBase):
+    # Cuándo se guardó el reporte en el teléfono (la cola sin conexión lo manda). Solo sirve
+    # para aceptar una categoría que se desactivó mientras el reporte esperaba; no se guarda.
+    creado_en = serializers.DateTimeField(write_only=True, required=False)
+
+    class Meta(_ReporteEscrituraBase.Meta):
+        fields = (*_ReporteEscrituraBase.Meta.fields, "creado_en")
+
     def create(self, validated_data):
         """Crea el reporte. Si choca la clave de idempotencia, borra las fotos ya escritas
         y deja pasar el `IntegrityError` para que la vista devuelva el reporte que ganó."""

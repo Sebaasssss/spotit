@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+from django.conf import settings
 from django.core.cache import cache
 from django.test import override_settings
 from django.urls import reverse
@@ -179,6 +180,43 @@ class ThrottleTests(AuthTestCase):
         codes = [self.login(password="incorrecta-x").status_code for _ in range(11)]
 
         self.assertEqual(codes[:10], [401] * 10)
+        self.assertEqual(codes[10], 429)
+
+
+# Cabecera que llega a Django en la EC2: nginx del proxy la sobrescribe con la IP real del
+# cliente y nginx del contenedor añade la del host (la puerta de enlace de la red de Docker).
+PUERTA_DOCKER = "172.18.0.1"
+
+
+@override_settings(REST_FRAMEWORK={**settings.REST_FRAMEWORK, "NUM_PROXIES": 2})
+class ThrottleDetrasDeProxiesTests(AuthTestCase):
+    def login_desde(self, xff):
+        return self.login(password="incorrecta-x", HTTP_X_FORWARDED_FOR=xff)
+
+    def test_cambiar_x_forwarded_for_no_evade_el_limite(self):
+        self.crear_usuario()
+        # Cada intento antepone una IP inventada distinta; la real (la que puso el proxy
+        # del host) es la misma, así que el undécimo intento se rechaza.
+        codes = [
+            self.login_desde(f"10.0.0.{i}, 203.0.113.5, {PUERTA_DOCKER}").status_code
+            for i in range(11)
+        ]
+
+        self.assertEqual(codes[:10], [401] * 10)
+        self.assertEqual(codes[10], 429)
+
+    def test_clientes_distintos_tienen_limites_distintos(self):
+        self.crear_usuario()
+        for _ in range(10):
+            self.login_desde(f"203.0.113.5, {PUERTA_DOCKER}")
+
+        self.assertEqual(self.login_desde(f"203.0.113.5, {PUERTA_DOCKER}").status_code, 429)
+        self.assertEqual(self.login_desde(f"198.51.100.7, {PUERTA_DOCKER}").status_code, 401)
+
+    def test_sin_proxy_del_host_cuenta_la_unica_ip(self):
+        self.crear_usuario()
+        codes = [self.login_desde(PUERTA_DOCKER).status_code for _ in range(11)]
+
         self.assertEqual(codes[10], 429)
 
 

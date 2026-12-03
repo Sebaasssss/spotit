@@ -6,6 +6,17 @@ services:
     # 5433 por defecto para no chocar con otros Postgres locales.
     ports:
       - "127.0.0.1:${DB_HOST_PORT:-5433}:5432"
+    # spotit-datos es internal y Docker no publica puertos desde una red interna:
+    # en desarrollo la base se une además a spotit-dev para conservar el 5433.
+    networks:
+      spotit-dev:
+
+  push-worker:
+    # El código montado; tras editarlo: `docker compose restart push-worker`.
+    environment:
+      DEBUG: "True"
+    volumes:
+      - ./backend:/app
 
   backend:
     # Recarga automática al editar el código montado.
@@ -16,8 +27,13 @@ services:
       AUTH_COOKIE_SECURE: "False"
       # Django entrega las fotos para que también funcionen con `npm run dev` (puerto 8000).
       MEDIA_X_ACCEL: "False"
+      # En local no hay nginx en el host: solo el del contenedor está delante de Django.
+      NUM_PROXIES: "1"
     volumes:
       - ./backend:/app
     # Accesible solo desde esta máquina; lo usa el proxy de `npm run dev`.
     ports:
       - "127.0.0.1:${BACKEND_HOST_PORT:-8000}:8000"
+
+networks:
+  spotit-dev:

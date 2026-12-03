@@ -1,0 +1,109 @@
+// PLANTILLA — copiar a la raíz del repo del proyecto como Jenkinsfile y cambiar lo marcado
+// CAMBIAR. Ver infra/segundo-proyecto/GUIA.md. Mismo esquema que el Jenkinsfile de SpotIt.
+//
+// Dos pipelines en Jenkins sobre este mismo archivo: jobs de tipo «Pipeline» con «Pipeline
+// script from SCM» (Git), cada uno con su rama en «Branches to build» y el trigger «GitHub hook
+// trigger for GITScm polling»:
+//   - <PROYECTO>-test  → rama test → pruebas y despliegue del entorno de pruebas (<PROYECTO>-test)
+//   - <PROYECTO>-prod  → rama prod → pruebas y despliegue de producción          (<PROYECTO>-prod)
+// Un solo webhook en el repo (http://IP:8080/github-webhook/, evento push) dispara el job cuya
+// rama recibió el push. Flujo de ramas: main (subida inicial) → develop →PR→ test →PR→ prod.
+//
+// Credenciales de Jenkins, en la carpeta de este proyecto (nada de esto vive en el repo):
+// - github-<PROYECTO>       Username with password: usuario de GitHub + token de solo lectura
+//                           (lo usa la configuración Git de los dos jobs).
+// - <PROYECTO>-env-test     Secret file: el .env del entorno de pruebas.
+// - <PROYECTO>-env-prod     Secret file: el .env de producción.
+//
+// Todo corre en contenedores: la instancia no tiene Node, Python, Java ni nada instalado aparte
+// de Docker. Si las pruebas usan el compose, con un proyecto propio por build y sin puertos.
+
+// CAMBIAR: el mismo nombre corto que PROYECTO en infra/desplegar.sh. @Field: así también la ve
+// la función desplegar() (un `def` suelto solo existiría dentro del bloque pipeline).
+@groovy.transform.Field
+String PROYECTO = 'CAMBIAR'
+
+// Copia el .env del entorno desde su credencial, despliega y lo borra pase lo que pase.
+// El nombre de la variable va entre comillas simples: Groovy no interpola el secreto.
+def desplegar(String entorno, String credencial) {
+    withCredentials([file(credentialsId: credencial, variable: 'ENV_ENTORNO')]) {
+        try {
+            sh 'install -m 600 "$ENV_ENTORNO" .env'
+            sh "PROYECTO=${PROYECTO} bash infra/desplegar.sh ${entorno}"
+        } finally {
+            sh 'rm -f .env'
+        }
+    }
+}
+
+pipeline {
+    agent any
+
+    options {
+        // El checkout lo hace la primera etapa (se necesita saber qué rama trajo).
+        skipDefaultCheckout()
+        timestamps()
+        disableConcurrentBuilds()
+        timeout(time: 45, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                script {
+                    def datosGit = checkout scm
+                    // En un job «Pipeline» la rama llega como origin/test u origin/prod.
+                    def rama = (datosGit.GIT_BRANCH ?: env.BRANCH_NAME ?: '').replaceFirst(/^origin\//, '')
+                    if (!(rama in ['test', 'prod'])) {
+                        error("Este pipeline solo despliega las ramas test y prod; llegó «${rama}». Revisa «Branches to build» del job.")
+                    }
+                    env.ENTORNO = rama
+                    env.ETIQUETA = sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim()
+                }
+                echo "Entorno ${env.ENTORNO}: commit ${env.ETIQUETA}"
+            }
+        }
+
+        // CAMBIAR: linters y pruebas del backend, dentro de un contenedor de su lenguaje.
+        // Ejemplos (con el usuario de Jenkins para no dejar archivos de root en el workspace):
+        //   Node:   docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/backend:/app" -w /app node:22-slim sh -c 'npm ci && npm run lint && npm test'
+        //   Python: docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/backend:/app" -w /app python:3.13-slim sh -c 'pip install -q --user -r requirements-dev.txt && python -m pytest'
+        //   Java:   docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/backend:/app" -w /app maven:3-eclipse-temurin-21 mvn -B -q verify
+        // Si las pruebas necesitan la base de datos, usar el compose con un proyecto propio del
+        // build (p. ej. -p <PROYECTO>-ci-${ENTORNO}-${BUILD_NUMBER}), como el Jenkinsfile de
+        // SpotIt (etapa «Backend»), y bajarlo en su post.
+        stage('Backend: linters y pruebas') {
+            steps {
+                sh 'echo "CAMBIAR: linters y pruebas del backend"; exit 1'
+            }
+        }
+
+        // CAMBIAR: linters, typecheck y pruebas del frontend, en un contenedor de Node.
+        stage('Frontend: linters y pruebas') {
+            steps {
+                sh 'echo "CAMBIAR: linters y pruebas del frontend"; exit 1'
+            }
+        }
+
+        // Construye las imágenes de la versión y levanta el entorno con el .env de su credencial.
+        // Solo llega aquí si todas las pruebas pasaron.
+        stage('Despliegue') {
+            steps {
+                script { desplegar(env.ENTORNO, "${PROYECTO}-env-${env.ENTORNO}") }
+            }
+        }
+    }
+
+    post {
+        always {
+            sh 'rm -f .env'
+        }
+        success {
+            echo "OK: ${env.ENTORNO} desplegado con ${env.ETIQUETA}"
+        }
+        failure {
+            echo "Falló ${env.ENTORNO ?: 'el pipeline'} ${env.ETIQUETA ?: ''}: revisa la etapa en rojo."
+        }
+    }
+}

@@ -19,7 +19,11 @@ env = environ.Env(
     AUTH_THROTTLE_RATE=(str, "10/min"),
     AUTH_REFRESH_GRACE_SECONDS=(int, 60),
     REPORT_THROTTLE_RATE=(str, "20/hour"),
+    NUM_PROXIES=(int, 2),
     MEDIA_X_ACCEL=(bool, False),
+    VAPID_PUBLIC_KEY=(str, ""),
+    VAPID_PRIVATE_KEY=(str, ""),
+    VAPID_SUBJECT=(str, ""),
 )
 
 # Fuera de Docker se puede usar un .env junto a manage.py o en la raíz del repo.
@@ -49,6 +53,7 @@ INSTALLED_APPS = [
     "core",
     "accounts",
     "reports",
+    "avisos",
 ]
 
 MIDDLEWARE = [
@@ -155,7 +160,8 @@ CSRF_COOKIE_SECURE = env("AUTH_COOKIE_SECURE")
 REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        # La de simplejwt, más el corte de sesiones al cambiar contraseña o desactivar.
+        "accounts.sesiones.JWTAuthenticationConCorte",
     ],
     # Seguro por defecto: cada vista pública lo declara explícitamente.
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
@@ -163,6 +169,12 @@ REST_FRAMEWORK = {
         "auth": env("AUTH_THROTTLE_RATE"),
         "reportes": env("REPORT_THROTTLE_RATE"),
     },
+    # Proxies de confianza delante de Django. Los límites de intentos identifican al cliente
+    # por la entrada de X-Forwarded-For que puso el proxy más externo; sin este valor DRF usa
+    # la cabecera completa y basta con cambiarla en cada intento para saltarse el límite.
+    # En la EC2 son 2: nginx del proxy (sobrescribe X-Forwarded-For con la IP real) y nginx
+    # del contenedor (añade la del host). En desarrollo, sin proxy del host, es 1 (override).
+    "NUM_PROXIES": env("NUM_PROXIES"),
 }
 
 SIMPLE_JWT = {
@@ -200,6 +212,20 @@ AUTH_COOKIE = {
     "PATH": "/api/auth/",
     "SAMESITE": "Strict",
     "SECURE": env("AUTH_COOKIE_SECURE"),
+}
+
+# --- Notificaciones push (Web Push con VAPID) ---
+# Las tres llegan solo por el .env del servidor; la privada nunca va al repo ni a la imagen.
+# Generarlas: `docker compose exec backend python manage.py generar_vapid`.
+# Sin las tres, el push queda desactivado (la app no ofrece avisos y no se encola nada).
+VAPID_PUBLIC_KEY = env("VAPID_PUBLIC_KEY")
+VAPID_PRIVATE_KEY = env("VAPID_PRIVATE_KEY")
+VAPID_SUBJECT = env("VAPID_SUBJECT")
+PUSH = {
+    "TTL_SEGUNDOS": 24 * 60 * 60,  # un aviso que no llega en 24 h ya no sirve
+    "MAX_INTENTOS": 5,
+    "ESPERAS_SEGUNDOS": [30, 120, 600, 1800],
+    "PURGA_DIAS": 7,  # avisos enviados o descartados se borran después de esto
 }
 
 LOGGING = {

@@ -61,6 +61,21 @@ CLAUDE.md
 - Zonas táctiles de al menos 44 px, contraste accesible, estados de carga, vacío y error en cada pantalla
 - Verificar cada pantalla con Playwright (capturas) antes de darla por terminada
 
+## Idioma
+- Responder siempre en español: planes, preguntas, reportes de cierre, mensajes de commit y comentarios
+- El texto de la interfaz va en español (es-MX, trato de tú)
+- El código y los identificadores se quedan como ya están (mezcla actual de español e inglés); no renombrar por idioma
+
+## Flujo de ramas
+- Flujo: `main` (subida inicial; ya no se toca) → `develop` →PR→ `test` →PR→ `prod`
+- Ramas permanentes: `main` (base inicial), `develop` (integración), `test` (entorno de pruebas, se despliega en `spotit-test`) y `prod` (producción, se despliega en `spotit-prod`)
+- `main` solo tiene la subida inicial (el primer commit del repo); no se toca ni recibe merges. La rama por defecto de GitHub es `develop`
+- Las ramas de trabajo (`feat/…`, `fix/…`, `docs/…`) salen de `develop` actualizado y vuelven a `develop` con pull request
+- La promoción es `develop → test → prod`, siempre con pull request, y **solo la hace el usuario**; nunca se fusiona ni se hace push directo a `main`, `test` ni `prod`
+- Para empezar una rama: `git switch develop`, `git pull --ff-only origin develop`, `git switch -c <rama>`
+- Se conservan las ramas de fases anteriores (no se borran)
+- El usuario hace los commits y los push; Claude propone los comandos exactos
+
 ## Forma de trabajar
 - **Antes de escribir código en cada fase, proponer un plan** y esperar confirmación
 - Trabajar por fases pequeñas; no adelantar funcionalidades de fases futuras
