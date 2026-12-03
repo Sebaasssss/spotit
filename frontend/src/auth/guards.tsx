@@ -1,6 +1,7 @@
 import { Navigate, Outlet, useLocation } from 'react-router'
 import { Spinner } from '../components/Icons'
 import { useAuth } from './context'
+import { esAdministrador, esSuperadmin } from './session'
 
 type FromState = { from?: string } | null
 
@@ -25,6 +26,27 @@ export function RequireAuth() {
   if (status === 'anonymous') {
     return <Navigate to="/entrar" replace state={{ from: location.pathname + location.search }} />
   }
+  return <Outlet />
+}
+
+/**
+ * Panel de administración (administrador o superadmin): un ciudadano no lo ve ni entrando
+ * por la URL (vuelve a Inicio). La barrera real es la API, que responde 403.
+ */
+export function RequireAdmin() {
+  const { status, user } = useAuth()
+  if (status === 'checking') return <Splash />
+  if (status === 'anonymous') return <Navigate to="/entrar" replace />
+  if (!esAdministrador(user)) return <Navigate to="/" replace />
+  return <Outlet />
+}
+
+/** Categorías y usuarios: solo superadmin. Un administrador vuelve al panel. */
+export function RequireSuperadmin() {
+  const { status, user } = useAuth()
+  if (status === 'checking') return <Splash />
+  if (status === 'anonymous') return <Navigate to="/entrar" replace />
+  if (!esSuperadmin(user)) return <Navigate to={esAdministrador(user) ? '/admin-panel' : '/'} replace />
   return <Outlet />
 }
 

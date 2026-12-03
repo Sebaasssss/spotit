@@ -6,31 +6,59 @@ export const PASSWORD = 'girasol-azul-2026'
 export const UTEZ = { latitude: 18.8502834, longitude: -99.2007355, accuracy: 15 }
 export const FIXTURES = path.join(import.meta.dirname, 'fixtures')
 export const CAPTURAS = process.env.CAPTURAS === '1'
+/** Acepta certificados autofirmados: prueba local del proxy HTTPS (infra/proxy/prueba-local). */
+export const IGNORAR_HTTPS = process.env.E2E_IGNORAR_HTTPS === '1'
+
+export const ADMIN_EMAIL = 'e2e.admin@ejemplo.mx'
+export const SUPER_EMAIL = 'e2e.super@ejemplo.mx'
 
 export function estadoPath(proyecto: string) {
   return path.join('e2e', '.auth', `${proyecto}.json`)
+}
+
+export function estadoAdminPath(proyecto: string) {
+  return path.join('e2e', '.auth', `admin-${proyecto}.json`)
+}
+
+export function estadoSuperPath(proyecto: string) {
+  return path.join('e2e', '.auth', `super-${proyecto}.json`)
 }
 
 /**
  * Cada prueba arranca con la sesión que dejó la anterior y, al terminar, guarda la sesión
  * rotada (el refresh token cambia en cada uso y el anterior deja de valer).
  */
-export const test = base.extend({
-  storageState: async ({}, use, testInfo) => {
-    await use(estadoPath(testInfo.project.name))
-  },
-  page: async ({ page, storageState }, use, testInfo) => {
-    await use(page)
-    // Solo si la prueba usó la sesión compartida (las de "sin sesión" la sobrescribirían vacía).
-    const compartida = estadoPath(testInfo.project.name)
-    if (storageState === compartida) {
-      // Espera a que termine el refresh que la app lanza al cargar: si se guarda antes, la
-      // cookie guardada es la anterior a la rotación y la siguiente prueba arranca sin sesión.
-      await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {})
-      await page.context().storageState({ path: compartida })
-    }
-  },
-})
+/** Prueba con una sesión guardada que rota en cada uso y se vuelve a guardar al terminar. */
+function conSesion(ruta: (proyecto: string) => string) {
+  return base.extend({
+    storageState: async ({}, use, testInfo) => {
+      await use(ruta(testInfo.project.name))
+    },
+    page: async ({ page, storageState }, use, testInfo) => {
+      await use(page)
+      // Solo si la prueba usó la sesión compartida (las de "sin sesión" la sobrescribirían vacía).
+      const compartida = ruta(testInfo.project.name)
+      if (storageState === compartida) {
+        // Espera a que termine el refresh que la app lanza al cargar: si se guarda antes, la
+        // cookie guardada es la anterior a la rotación y la siguiente prueba arranca sin sesión.
+        await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {})
+        await page.context().storageState({ path: compartida })
+      }
+    },
+  })
+}
+
+/**
+ * Cada prueba arranca con la sesión que dejó la anterior y, al terminar, guarda la sesión
+ * rotada (el refresh token cambia en cada uso y el anterior deja de valer).
+ */
+export const test = conSesion(estadoPath)
+
+/** Igual, con la sesión del administrador de pruebas. */
+export const testAdmin = conSesion(estadoAdminPath)
+
+/** Igual, con la sesión del superadmin de pruebas (categorías y usuarios). */
+export const testSuper = conSesion(estadoSuperPath)
 
 export { expect }
 
@@ -90,7 +118,7 @@ export async function crearReporteApi(
  * poder votarlo: el propio no se vota. No toca la sesión compartida de las pruebas.
  */
 export async function reporteAjeno(baseURL: string, fs: typeof import('node:fs')) {
-  const otra = await request.newContext({ baseURL })
+  const otra = await request.newContext({ baseURL, ignoreHTTPSErrors: IGNORAR_HTTPS })
   const email = `e2e.otra.${Date.now()}.${Math.random().toString(36).slice(2, 7)}@ejemplo.mx`
   const res = await otra.post('/api/auth/register/', {
     data: { email, nombre: 'Otra Persona', password: PASSWORD },
@@ -140,7 +168,7 @@ export async function cuentaNueva(
   baseURL: string,
   opciones: import('@playwright/test').BrowserContextOptions = {},
 ) {
-  const api = await request.newContext({ baseURL })
+  const api = await request.newContext({ baseURL, ignoreHTTPSErrors: IGNORAR_HTTPS })
   const email = `e2e.offline.${Date.now()}.${Math.random().toString(36).slice(2, 7)}@ejemplo.mx`
   // El registro tiene límite por minuto: si se alcanza, se espera lo que pide el servidor.
   let res = await api.post('/api/auth/register/', {

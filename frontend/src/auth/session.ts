@@ -16,7 +16,25 @@ import {
 } from '../api/client'
 import { olvidarCacheApi, prepararCacheParaUsuario } from '../offline/cacheApi'
 
-export type Rol = 'ciudadano' | 'administrador'
+export type Rol = 'ciudadano' | 'administrador' | 'superadmin'
+
+const ROLES: readonly Rol[] = ['ciudadano', 'administrador', 'superadmin']
+
+/** Acceso al panel: administrador o superadmin (el superadmin puede todo lo del administrador). */
+export function esAdministrador(user: Pick<User, 'rol'> | null | undefined): boolean {
+  return user?.rol === 'administrador' || user?.rol === 'superadmin'
+}
+
+/** Catálogo de categorías y gestión de usuarios. */
+export function esSuperadmin(user: Pick<User, 'rol'> | null | undefined): boolean {
+  return user?.rol === 'superadmin'
+}
+
+export const ROL_LABEL: Record<Rol, string> = {
+  ciudadano: 'Ciudadano',
+  administrador: 'Administrador',
+  superadmin: 'Superadministrador',
+}
 
 export type User = {
   id: number
@@ -39,7 +57,7 @@ function isUser(value: unknown): value is User {
     typeof u.id === 'number' &&
     typeof u.email === 'string' &&
     typeof u.nombre === 'string' &&
-    (u.rol === 'ciudadano' || u.rol === 'administrador')
+    ROLES.includes(u.rol as Rol)
   )
 }
 
@@ -125,6 +143,20 @@ export async function register(data: {
   return session.user
 }
 
+/**
+ * Cambia la contraseña propia. El servidor cierra las demás sesiones y entrega un refresh
+ * nuevo (cookie) y un access nuevo para esta: se aplican como en un login. Con el candado de
+ * la renovación, para que una renovación en curso no pise la cookie nueva.
+ */
+export async function cambiarContrasena(actual: string, nueva: string): Promise<User> {
+  await inflight?.catch(() => undefined)
+  const session = await withRefreshLock(() =>
+    apiFetch<SessionPayload>('/api/me/contrasena/', postJson({ actual, nueva })),
+  )
+  await applySession(session)
+  return session.user
+}
+
 /** Serializa la renovación entre pestañas: el refresh rota, dos a la vez se pisarían. */
 function withRefreshLock<T>(task: () => Promise<T>): Promise<T> {
   if (typeof navigator !== 'undefined' && navigator.locks?.request) {
@@ -163,7 +195,19 @@ export function refreshSession(): Promise<SessionPayload | null> {
   return inflight
 }
 
+/** Quita los avisos de este dispositivo antes de cerrar (teléfono compartido). */
+async function quitarAvisos() {
+  try {
+    const { desactivar } = await import('../push/push')
+    // Con límite: sin red no debe colgar el cierre de sesión.
+    await Promise.race([desactivar(), new Promise((r) => setTimeout(r, 4_000))])
+  } catch {
+    // sin soporte o sin red: el servidor la borrará con el primer 410
+  }
+}
+
 export async function logout(): Promise<void> {
+  await quitarAvisos()
   // Una renovación en curso respondería después del cierre con una cookie nueva y volvería a
   // abrir la sesión: se espera a que termine y el cierre toma el mismo candado.
   await inflight?.catch(() => undefined)

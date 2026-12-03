@@ -12,7 +12,7 @@
  * - Rechazo por los datos: queda en "error" para que la persona decida.
  */
 
-import { crearReporte, type Reporte } from '../api/reportes'
+import { crearReporte, type NuevoReporte, type Reporte } from '../api/reportes'
 import { clasificar, type Decision } from './clasificar'
 import { cola, pedirPersistencia, type DatosPendiente, type Pendiente } from './cola'
 
@@ -334,11 +334,18 @@ function aBlob(pendiente: Pendiente) {
   return new Blob([pendiente.foto.buffer], { type: pendiente.foto.tipo })
 }
 
+/**
+ * Lo que se manda al servidor por un pendiente. Incluye cuándo se guardó en el teléfono
+ * (`creado_en`): si su categoría se desactivó mientras esperaba, el servidor lo acepta igual.
+ */
+export function datosDelPendiente(pendiente: Pendiente): NuevoReporte {
+  const { categoriaNombre: _nombre, ...datos } = pendiente.datos
+  return { ...datos, foto: aBlob(pendiente), creado_en: new Date(pendiente.creado).toISOString() }
+}
+
 export const sincronizador = crearSincronizador({
-  enviar: (pendiente, onProgress) => {
-    const { categoriaNombre: _nombre, ...datos } = pendiente.datos
-    return crearReporte({ ...datos, foto: aBlob(pendiente) }, onProgress, pendiente.clave)
-  },
+  enviar: (pendiente, onProgress) =>
+    crearReporte(datosDelPendiente(pendiente), onProgress, pendiente.clave),
   ahora: () => Date.now(),
   online: () => (typeof navigator === 'undefined' ? true : navigator.onLine),
   nuevaClave: () => crypto.randomUUID(),
