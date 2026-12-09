@@ -61,8 +61,8 @@ export function Login() {
 
   return (
     <AuthLayout
-      title=""
-      lead=""
+      title="Entra"
+      lead="Se cambio la descripcion"
       footer={
         <p>
           ¿Primera vez aquí?{' '}
