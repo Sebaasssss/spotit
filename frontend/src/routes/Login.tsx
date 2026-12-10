@@ -62,7 +62,7 @@ export function Login() {
   return (
     <AuthLayout
       title="Entra"
-      lead="Con tu cuenta puedes reportar y seguir cada reporte."
+      lead="Se cambio la descripcion"
       footer={
         <p>
           ¿Primera vez aquí?{' '}
